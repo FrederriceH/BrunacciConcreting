@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {strongAddress} from '../public/addresses.js';
-import {unlockConnection} from '../public/connection.js';
+import {queueMissingRecords,retireOldConnection,BACKUP_REPOSITORY} from '../public/connection.js';
 import {emptyState,validate,calendarICS} from '../public/domain.js';
 import {GitHubBackup} from '../public/github-store.js';
 test('exact house and street match sets a pin; ambiguous/road-only matches do not',()=>{
@@ -15,13 +15,11 @@ test('excavate days validate and appear in default external calendar',()=>{
  const state=emptyState();state.jobs.j={id:'j',title:'Private job'};state.events.e=validate('events',{id:'e',jobId:'j',type:'excavate',start:'2026-12-01T07:00',end:'2026-12-01T15:00',contractorIds:[]});
  assert.match(calendarICS(state),/BEGIN:VEVENT/);assert.match(calendarICS(state,{titleTemplate:'{type}'}),/SUMMARY:Excavate/);
 });
-test('connection unlocks with password and rejects incorrect passwords',async()=>{
- const salt=crypto.getRandomValues(new Uint8Array(16)),iv=crypto.getRandomValues(new Uint8Array(12)),encode=v=>Buffer.from(v).toString('base64');
- const material=await crypto.subtle.importKey('raw',new TextEncoder().encode('example'),'PBKDF2',false,['deriveKey']);
- const key=await crypto.subtle.deriveKey({name:'PBKDF2',hash:'SHA-256',salt,iterations:310000},material,{name:'AES-GCM',length:256},false,['encrypt']);
- const encrypted=await crypto.subtle.encrypt({name:'AES-GCM',iv,additionalData:new TextEncoder().encode('Brunacci backup v1')},key,new TextEncoder().encode(JSON.stringify({token:'example-key'})));
- const payload={salt:encode(salt),iv:encode(iv),ciphertext:encode(encrypted),iterations:310000};
- assert.deepEqual(await unlockConnection('example',payload),{token:'example-key'});await assert.rejects(unlockConnection('wrong',payload),/Incorrect app password/);
+test('moving backup preserves local records and queues them against the empty destination',()=>{
+ const state=emptyState(),cloud=emptyState();state.jobs.j={id:'j',title:'Existing job',version:4};
+ const pending=queueMissingRecords(state,{'jobs:j':{baseVersion:3}},cloud);assert.equal(pending['jobs:j'].baseVersion,0);assert.equal(pending['jobs:j'].record.title,'Existing job');
+ const box={state,github:{repository:'FrederriceH/BrunacciConcreting',token:'old-key'},email:'Fred'};retireOldConnection(box);assert.equal(box.github,undefined);assert.equal(box.state.jobs.j.version,4);assert.equal(box.backupPrompted,false);
+ const configured={github:{repository:BACKUP_REPOSITORY,token:'saved-key'}};retireOldConnection(configured);assert.equal(configured.github.token,'saved-key');
 });
 test('subscription publishing skips identical content and revokes by deleting the file',async()=>{
  let file=null,writes=0;const store=new GitHubBackup({repository:'Fred/Private',token:'example'},async(url,options)=>{

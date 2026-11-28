@@ -1,5 +1,5 @@
 import {GitHubBackup} from './github-store.js';
-import {unlockConnection} from './connection.js';
+import {BACKUP_REPOSITORY,APP_REPOSITORY,queueMissingRecords,retireOldConnection} from './connection.js';
 import {AddressSearch,strongAddress} from './addresses.js';
 import {GoogleCalendar} from './google-calendar.js';
 import {emptyState,live,DEFAULT_SETTINGS,estimateVolume,validate,queueChange,integrateSync,calendarICS,invitationStatus} from './domain.js';
@@ -133,7 +133,7 @@ function makeMap(){
 }
 function morePage(){
  const setting=getSettings();
- return header('More','')+'<div class="card"><div class="settings-row"><div><h2>Backup</h2><small>'+esc(box.lastSync?'Saved '+new Date(box.lastSync).toLocaleString('en-AU'):'On this phone')+'</small></div><button data-action="'+(box.github?'sync':'login')+'">'+(box.github?'Sync now':'Unlock backup')+'</button></div>'+(syncError?'<p class="field-error">'+esc(syncError)+'</p>':'')+'</div><div class="card"><h2>Calendar sharing</h2><p class="muted">'+esc(setting.titleTemplate.replace('{person}',setting.displayName))+'</p><div class="actions"><button data-action="feeds">Share calendar</button><button class="secondary" data-action="calendar-settings">Options</button></div>'+(calendarError?'<p class="field-error">'+esc(calendarError)+'</p>':'')+'</div><div class="card"><button class="secondary full" data-view="map">Job map</button><details style="margin-top:20px"><summary>Other options</summary><div class="actions"><button class="ghost" data-action="export">Export backup</button><button class="ghost" data-action="import">Import backup</button><button class="ghost" data-action="export-calendar">Download calendar</button><button class="ghost" data-action="storage">Phone storage</button><button class="ghost" data-action="install">Add to Home Screen</button>'+(getSettings().googleClientId||publicConfig.googleClientId?'<button class="ghost" data-action="connect-calendar">Google work invites</button>':'')+(box.github?'<button class="ghost" data-action="login">Unlock another connection</button><button class="danger" data-action="logout">Sign out</button>':'')+'</div></details></div>';
+ return header('More','')+'<div class="card"><div class="settings-row"><div><h2>Backup</h2><small>'+esc(box.lastSync?'Saved '+new Date(box.lastSync).toLocaleString('en-AU'):'On this phone')+'</small></div><button data-action="'+(box.github?'sync':'login')+'">'+(box.github?'Sync now':'Connect backup')+'</button></div>'+(syncError?'<p class="field-error">'+esc(syncError)+'</p>':'')+'</div><div class="card"><h2>Calendar sharing</h2><p class="muted">'+esc(setting.titleTemplate.replace('{person}',setting.displayName))+'</p><div class="actions"><button data-action="feeds">Share calendar</button><button class="secondary" data-action="calendar-settings">Options</button></div>'+(calendarError?'<p class="field-error">'+esc(calendarError)+'</p>':'')+'</div><div class="card"><button class="secondary full" data-view="map">Job map</button><details style="margin-top:20px"><summary>Other options</summary><div class="actions"><button class="ghost" data-action="export">Export backup</button><button class="ghost" data-action="import">Import backup</button><button class="ghost" data-action="export-calendar">Download calendar</button><button class="ghost" data-action="storage">Phone storage</button><button class="ghost" data-action="install">Add to Home Screen</button>'+(getSettings().googleClientId||publicConfig.googleClientId?'<button class="ghost" data-action="connect-calendar">Google work invites</button>':'')+(box.github?'<button class="ghost" data-action="login">Change backup key</button><button class="danger" data-action="logout">Sign out</button>':'')+'</div></details></div>';
 }
 function jobForm(id){
  const j=box.state.jobs[id]||{id:uid(),title:'',status:'planned',waste:10};
@@ -173,9 +173,9 @@ async function sync(){
    const snapshot=structuredClone(box.pending),changes=Object.values(snapshot).slice(0,150);
    const result=changes.length?await backup().sync(changes):{...await backup().readState(),accepted:[],conflicts:[]};
    await updateBox(b=>{Object.assign(b,integrateSync(b.state,b.pending,snapshot,result));b.lastSync=new Date().toISOString();});
-   if(!box.conflicts.length&&!Object.keys(box.pending).length)await publishCalendars();
+   if(!box.conflicts.length&&!Object.keys(box.pending).length){try{await publishCalendars();calendarError='';}catch(error){calendarError='Calendar publishing: '+error.message;}}
   }
- }catch(error){syncError=error.status===401?'Unlock backup to resume syncing.':error.message;}
+ }catch(error){syncError=error.status===401?'Reconnect backup to resume syncing.':error.message;}
  try{
   if(googleCalendar?.connected){
    for(const request of Object.values(box.outbox)){
@@ -193,7 +193,7 @@ async function publishCalendars(){
   if(!feed.shareToken)continue;
   const content=feed.deleted?null:calendarICS(box.state,feed),digest=content?Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(content))),v=>v.toString(16).padStart(2,'0')).join(''):'deleted';
   if(box.publishedFeeds?.[feed.id]===digest)continue;
-  await backup().publishCalendar(feed.shareToken,content);await updateBox(b=>{b.publishedFeeds||={};b.publishedFeeds[feed.id]=digest;});
+  await new GitHubBackup({...box.github,repository:APP_REPOSITORY,branch:'main'}).publishCalendar(feed.shareToken,content);await updateBox(b=>{b.publishedFeeds||={};b.publishedFeeds[feed.id]=digest;});
  }
 }
 async function checkServer(){
@@ -201,8 +201,13 @@ async function checkServer(){
  catch{server={configured:!!box.serverConfigured};}
 }
 function loginForm(){
- dialog('Unlock backup','<form>'+field('App password','password','','password','required autocomplete="current-password"')+formEnd('Unlock'));
- onForm(async data=>{const response=await fetch('./backup-connection.json');if(!response.ok)throw Error('Backup connection is unavailable.');const config=await unlockConnection(data.get('password'),await response.json());const result=await new GitHubBackup(config).connect();config.branch=result.branch;await updateBox(b=>{b.github=config;b.email=result.account;b.usingLocal=true;});await checkServer();await sync();});
+ dialog('Connect backup','<form><p class="muted">'+BACKUP_REPOSITORY+'</p>'+field('Access key','token','','password','required autocomplete="off" autocapitalize="none" spellcheck="false"')+formEnd('Connect'));
+ onForm(async data=>{
+  const config={repository:BACKUP_REPOSITORY,token:data.get('token').trim()},store=new GitHubBackup(config),result=await store.connect();config.branch=result.branch;
+  const cloud=await store.readState();
+  await updateBox(b=>{b.pending=queueMissingRecords(b.state,b.pending,cloud.state);for(const f of live(b.state,'files'))if(!cloud.state.files[f.id])b.uploads[f.id]=true;b.github=config;b.email=result.account;b.usingLocal=true;b.backupPrompted=true;});
+  await checkServer();await sync();if(syncError)throw Error(syncError);
+ });
 }
 async function fileBlob(id){
  let blob=await read('blobs',id);
@@ -268,7 +273,7 @@ async function feeds(){
 }
 function showFeed(id){
  const f=box.state.feeds[id],url=feedURL(f),webcal=url.replace(/^https?:/,'webcal:');
- dialog(f.name,'<p>Anyone with this link can view the shared details.</p><div class="actions"><a class="button" href="'+esc(webcal)+'">Add to iPhone Calendar</a><button class="secondary" data-action="copy" data-text="'+esc(url)+'">Copy link</button><button class="ghost" data-action="share-feed" data-id="'+f.id+'">Share</button></div><p style="margin-top:18px">Google Calendar: on a computer, use Other calendars → From URL.</p><div class="link-box">'+esc(url)+'</div>');
+ dialog(f.name,'<p>Shared calendar details are public.</p><div class="actions"><a class="button" href="'+esc(webcal)+'">Add to iPhone Calendar</a><button class="secondary" data-action="copy" data-text="'+esc(url)+'">Copy link</button><button class="ghost" data-action="share-feed" data-id="'+f.id+'">Share</button></div><p style="margin-top:18px">Google Calendar: on a computer, use Other calendars → From URL.</p><div class="link-box">'+esc(url)+'</div>');
 }
 async function createFeed(){
  if(!box.github){loginForm();return;}
@@ -422,12 +427,14 @@ document.addEventListener('visibilitychange',()=>{if(!document.hidden)void check
 setInterval(()=>{if(!document.hidden)void sync();},60000);
 async function start(){
  db=await openDB();box=await read('kv','box')||{state:emptyState(),pending:{},uploads:{},outbox:{},links:{},conflicts:[],email:'',usingLocal:false,lastSync:null};
+ retireOldConnection(box);
  googleCalendar=new GoogleCalendar(()=>getSettings().googleClientId||publicConfig.googleClientId);
  await write('kv','box',box);render();
  try{const r=await fetch('./config.json',{cache:'no-store',signal:AbortSignal.timeout(3000)});const c=await r.json();publicConfig=c;await updateBox(b=>{b.publicConfig=c;});}catch{publicConfig=box.publicConfig||{};}
  await checkServer();
  if(server.configured&&!box.email){try{const me=await api('me');await updateBox(b=>{b.email=me.email;b.usingLocal=true;});}catch{}}
  render();void sync();void resolveAddresses();
+ if(!box.github&&!box.backupPrompted){await updateBox(b=>b.backupPrompted=true);loginForm();}
  if('serviceWorker' in navigator){
   const registration=await navigator.serviceWorker.register('./sw.js');
   registration.addEventListener('updatefound',()=>{const worker=registration.installing;worker?.addEventListener('statechange',()=>{if(worker.state==='installed'&&navigator.serviceWorker.controller)toast('App update ready. Close and reopen when finished.');});});

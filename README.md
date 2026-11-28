@@ -1,12 +1,12 @@
 # Brunacci Concreting
 Offline-first iPhone app for jobs, contractors, photos and scheduling.
 
-The app and its custom logic are hosted on GitHub Pages. A separate **private GitHub repository** stores backups and photos through GitHub's API. No separately hosted custom server is used.
+The app and its custom logic are hosted on GitHub Pages. The separate **private FrederriceH/BCBackups repository** stores backups and photos through GitHub's API. No separately hosted custom server is used.
 
 Google Calendar handles calendar invitations, updates and contractor responses directly. Apple Calendar users receive normal calendar invitations.
 
 ## Features
-- Month calendar; prep and pour bookings; assigned contractors.
+- Month calendar; selectable excavate, prep and pour days; assigned contractors.
 - Reusable contractors, contacts, usual rates and notes.
 - Jobs with address, concrete booking, delivery time, area, thickness and volume.
 - Photos, invoices, receipts, expenses and a gallery.

@@ -3,21 +3,14 @@ import {spawn} from 'node:child_process';
 import {mkdir} from 'node:fs/promises';
 import {chromium,webkit} from 'playwright';
 import sharp from 'sharp';
-const bytes=x=>Buffer.from(x).toString('base64');
-const fixturePassword='test-app-password';
-const salt=crypto.getRandomValues(new Uint8Array(16)),iv=crypto.getRandomValues(new Uint8Array(12));
-const material=await crypto.subtle.importKey('raw',new TextEncoder().encode(fixturePassword),'PBKDF2',false,['deriveKey']);
-const key=await crypto.subtle.deriveKey({name:'PBKDF2',hash:'SHA-256',salt,iterations:310000},material,{name:'AES-GCM',length:256},false,['encrypt']);
-const encrypted=await crypto.subtle.encrypt({name:'AES-GCM',iv,additionalData:new TextEncoder().encode('Brunacci backup v1')},key,new TextEncoder().encode(JSON.stringify({repository:'Fred/PrivateBackup',token:'test-key',branch:'main'})));
-const fixtureConnection={version:1,iterations:310000,salt:bytes(salt),iv:bytes(iv),ciphertext:bytes(encrypted)};
-async function attachConnection(target){await target.addInitScript(payload=>{const native=window.fetch.bind(window);window.fetch=(input,options)=>String(typeof input==='string'?input:input.url).includes('backup-connection.json')?Promise.resolve(new Response(JSON.stringify(payload),{headers:{'Content-Type':'application/json'}})):native(input,options);},fixtureConnection);await target.route('https://photon.komoot.io/**',route=>route.fulfill({json:{features:[]}}));}
+async function attachConnection(target){await target.route('https://photon.komoot.io/**',route=>route.fulfill({json:{features:[]}}));}
 const fixturePNG=await sharp({create:{width:20,height:20,channels:3,background:'#999999'}}).png().toBuffer();
 let server;
 async function startServer(){server=spawn(process.execPath,['scripts/serve.mjs'],{stdio:['ignore','pipe','inherit']});await new Promise((resolve,reject)=>{server.stdout.once('data',resolve);server.once('error',reject);});}
 await startServer();
 await mkdir('screenshots',{recursive:true});
 try{
- for(const [name,engine] of [['chromium',chromium],['webkit',webkit]]){
+ for(const [name,engine] of [['chromium',chromium],['webkit',webkit]].filter(([name])=>!process.env.TEST_BROWSER||process.env.TEST_BROWSER===name)){
   const browser=await engine.launch(),context=await browser.newContext({viewport:{width:390,height:844},isMobile:true,hasTouch:true}),page=await context.newPage(),errors=[];
   await attachConnection(context);
   page.on('pageerror',error=>errors.push(error.message));
@@ -26,6 +19,8 @@ try{
   try{
   const reload=async()=>{await page.evaluate(()=>window.__reloadMarker=true);try{await page.reload({waitUntil:'domcontentloaded'});}catch(error){if(name!=='webkit'||!error.message.includes('internal error'))throw error;}await page.locator('.topbar').waitFor();assert.equal(await page.evaluate(()=>window.__reloadMarker),undefined);};
   await page.goto('http://127.0.0.1:4173',{waitUntil:'domcontentloaded'});
+  await page.getByRole('heading',{name:'Connect backup',exact:true}).waitFor();
+  await page.locator('[data-action="close"]').click();
   await page.getByRole('button',{name:'Use on this phone'}).click();
   await page.evaluate(()=>new MutationObserver(()=>console.log('APP: '+document.querySelector('#toast').textContent)).observe(document.querySelector('#toast'),{subtree:true,childList:true}));
   await page.locator('[data-view="crew"]').click();
@@ -98,9 +93,9 @@ try{
   if(name==='webkit')await startServer();else await context.setOffline(false);
   const backupFiles=new Map();let revision=0;
   const mockRequest=({url,method,body,headers:requestHeaders={}})=>{
-   const u=new URL(url),path=decodeURIComponent(u.pathname.split('/contents/')[1]||''),headers={'Access-Control-Allow-Origin':'*','Access-Control-Allow-Headers':'Authorization, Accept, Content-Type, X-GitHub-Api-Version','Access-Control-Allow-Methods':'GET, PUT, OPTIONS','Content-Type':'application/json'};
+   const u=new URL(url),isApp=u.pathname.includes('/BrunacciConcreting/'),filePath=decodeURIComponent(u.pathname.split('/contents/')[1]||''),path=isApp?'app:'+filePath:filePath,headers={'Access-Control-Allow-Origin':'*','Access-Control-Allow-Headers':'Authorization, Accept, Content-Type, X-GitHub-Api-Version','Access-Control-Allow-Methods':'GET, PUT, OPTIONS','Content-Type':'application/json'};
    if(method==='OPTIONS')return {status:204,headers,body:''};
-   if(!path)return {status:200,headers,body:JSON.stringify({private:true,default_branch:'main',owner:{login:'Fred'},permissions:{push:true}})};
+   if(!filePath)return {status:200,headers,body:JSON.stringify({private:true,default_branch:'main',owner:{login:'Fred'},permissions:{push:true}})};
    if(method==='PUT'){const data=JSON.parse(body),old=backupFiles.get(path);if((old?.sha||undefined)!==(data.sha||undefined))return {status:409,headers,body:'{"message":"Conflict"}'};backupFiles.set(path,{sha:String(++revision),content:data.content});return {status:200,headers,body:'{"ok":true}'};}
    const file=backupFiles.get(path);if(!file)return {status:404,headers,body:'{"message":"Not Found"}'};
    if(requestHeaders.accept==='application/vnd.github.raw+json')return {status:200,headers:{...headers,'Content-Type':'application/octet-stream'},base64:file.content};
@@ -130,27 +125,28 @@ try{
   };
   await attachBackup(context,page);
   await page.locator('[data-view="more"]').click();await page.locator('[data-action="login"]').first().click();
-  await page.locator('[name="password"]').fill(fixturePassword);
-  await page.getByRole('button',{name:'Unlock',exact:true}).click();await page.locator('#modal').waitFor({state:'hidden'});
+  await page.locator('[name="token"]').fill('test-key');
+  await page.getByRole('button',{name:'Connect',exact:true}).click();await page.locator('#modal').waitFor({state:'hidden'});
   await page.getByRole('button',{name:'Backed up',exact:true}).waitFor();
   // Sharing uses a subscription file; no Google client ID or token form.
   await page.locator('[data-action="feeds"]').click();await page.locator('[data-action="create-feed"]').click();
   await page.getByRole('button',{name:'Create link',exact:true}).click();
   await page.waitForFunction(()=>document.querySelector('.link-box')?.textContent.includes('.ics'));
   await page.waitForTimeout(600);
-  assert.ok([...backupFiles.keys()].some(k=>/^public\/calendars\/[a-f0-9]{64}\.ics$/.test(k)));
-  const calendarFile=[...backupFiles].find(([k])=>k.startsWith('public/calendars/'))[1];
+  assert.ok([...backupFiles.keys()].some(k=>/^app:public\/calendars\/[a-f0-9]{64}\.ics$/.test(k)));
+  const calendarFile=[...backupFiles].find(([k])=>k.startsWith('app:public/calendars/'))[1];
   const ics=Buffer.from(calendarFile.content,'base64').toString();assert.match(ics,/Sam - Work/);assert.doesNotMatch(ics,/Test driveway|Pat Worker|Edited with no reception/);
   await page.locator('[data-action="close"]').click();
+  assert.equal([...backupFiles.keys()].some(k=>/^app:(backup|photos)\//.test(k)),false,'Business data stays in the backup repository');
   assert.ok(backupFiles.has('backup/state.json'));assert.ok([...backupFiles.keys()].some(k=>k.startsWith('photos/')));
   const restored=await browser.newContext({viewport:{width:390,height:844},isMobile:true,hasTouch:true});
   await attachConnection(restored);
   await attachBackup(restored);
   const fresh=await restored.newPage();fresh.setDefaultTimeout(15000);
   await fresh.goto('http://127.0.0.1:4173',{waitUntil:'domcontentloaded'});
-  await fresh.getByRole('button',{name:'Connect backup',exact:true}).click();
-  await fresh.locator('[name="password"]').fill(fixturePassword);
-  await fresh.getByRole('button',{name:'Unlock',exact:true}).click();await fresh.locator('#modal').waitFor({state:'hidden'});
+  await fresh.getByRole('heading',{name:'Connect backup',exact:true}).waitFor();
+  await fresh.locator('[name="token"]').fill('test-key');
+  await fresh.getByRole('button',{name:'Connect',exact:true}).click();await fresh.locator('#modal').waitFor({state:'hidden'});
   await fresh.locator('[data-view="jobs"]').click();await fresh.locator('[data-action="open-job"]').click();
   assert.match(await fresh.locator('main').innerText(),/Edited with no reception/);
   await fresh.locator('[data-tab="photos"]').click();await fresh.waitForFunction(()=>document.querySelector('[data-file]')?.naturalWidth>0,undefined,{timeout:15000});
