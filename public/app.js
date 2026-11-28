@@ -18,7 +18,7 @@ async function save(kind,record){
  render();void sync();
 }
 async function api(path,options={}){
- const response=await fetch('./api/'+path,{...options,credentials:'same-origin',cache:'no-store',headers:{...(options.body&&typeof options.body==='string'?{'Content-Type':'application/json'}:{}),...options.headers}});
+ const response=await fetch('./api/'+path,{...options,credentials:'same-origin',cache:'no-store',signal:AbortSignal.timeout(45000),headers:{...(options.body&&typeof options.body==='string'?{'Content-Type':'application/json'}:{}),...options.headers}});
  let data;try{data=await response.json();}catch{throw Error('Cloud connection is unavailable.');}
  if(!response.ok)throw Object.assign(Error(data.error||'Please try again.'),{status:response.status});return data;
 }
@@ -38,8 +38,8 @@ function render(){
  if(!box)return;
  if(!box.usingLocal&&!box.email){app.innerHTML='<main class="welcome"><img src="./assets/logo.png" alt="Brunacci Concreting"><h1>Brunacci Concreting</h1><div class="card"><button class="full" data-action="login">Sign in</button><button class="ghost full" style="margin-top:12px" data-action="start-local">Use on this phone</button></div></main>';return;}
  const pages={calendar:calendarPage,jobs:jobsPage,crew:crewPage,gallery:galleryPage,job:jobPage,more:morePage,map:mapPage};
- app.innerHTML='<header class="topbar"><div class="brand"><img src="./assets/logo.png" alt="Brunacci Concreting"><div class="brand-text">BRUNACCI<br><small>CONCRETING</small></div></div><button class="sync-button '+(syncError||!navigator.onLine?'warn':'')+'" data-action="sync">'+esc(syncLabel())+'</button></header><main class="workspace">'+(box.conflicts.length?'<div class="notice"><button class="secondary" data-action="conflicts">'+box.conflicts.length+' conflicting edit(s) · Review</button></div>':'')+(pages[view]||jobsPage)()+'</main>'+nav();
- for(const image of app.querySelectorAll('.brand img,.welcome img'))image.onerror=()=>image.style.display='none';
+ app.innerHTML='<header class="topbar"><div class="brand"><img src="./assets/logo.png" alt="Brunacci Concreting"></div><button class="sync-button '+(syncError||!navigator.onLine?'warn':'')+'" data-action="sync">'+esc(syncLabel())+'</button></header><main class="workspace">'+(box.conflicts.length?'<div class="notice"><button class="secondary" data-action="conflicts">'+box.conflicts.length+' conflicting edit(s) · Review</button></div>':'')+(pages[view]||jobsPage)()+'</main>'+nav();
+ for(const image of app.querySelectorAll('.brand img,.welcome img'))image.onerror=()=>{image.style.display='none';image.parentElement.append('Brunacci Concreting');};
  if(view==='gallery'||view==='job'&&jobTab==='photos')void loadThumbnails();
  if(view==='map')setTimeout(makeMap,0);
 }
@@ -56,7 +56,7 @@ function calendarPage(){
  return header('Calendar','', 'new-event','+ Booking')+'<div class="toolbar row between"><button class="ghost" data-action="prev-month" aria-label="Previous month">‹</button><h2 style="margin:0">'+first.toLocaleDateString('en-AU',{month:'long',year:'numeric'})+'</h2><button class="ghost" data-action="next-month" aria-label="Next month">›</button><button class="secondary" data-action="today">Today</button></div><div class="calendar"><div class="weekdays">'+['MON','TUE','WED','THU','FRI','SAT','SUN'].map(d=>'<span>'+d+'</span>').join('')+'</div><div class="days">'+days+'</div></div><p class="legend">Green: prep · Orange: pour</p><section class="schedule-list"><div class="row between"><h2>'+esc(dateLabel(selected))+'</h2><button class="ghost" data-action="new-event">+ Add</button></div>'+selectedEvents.map(eventCard).join('')+(selectedEvents.length?'':'<p class="muted">No bookings.</p>')+'</section>';
 }
 function jobsPage(){
- const jobs=live(box.state,'jobs').filter(j=>(statusFilter==='all'||statusFilter==='active'?!['complete','cancelled'].includes(j.status)||statusFilter==='all':j.status===statusFilter)&&[j.title,j.address,j.customer].join(' ').toLowerCase().includes(filter.toLowerCase())).sort((a,b)=>b.updatedAt.localeCompare(a.updatedAt));
+ const jobs=live(box.state,'jobs').filter(j=>(statusFilter==='all'||statusFilter==='active'?!['complete','cancelled'].includes(j.status)||statusFilter==='all':j.status===statusFilter)&&[j.title,j.address,j.customer].join(' ').toLowerCase().includes(filter.toLowerCase())).sort((a,b)=>String(b.updatedAt||'').localeCompare(String(a.updatedAt||'')));
  return header('Jobs','', 'new-job','+ Job')+'<div class="toolbar"><input id="job-search" aria-label="Search jobs" placeholder="Search jobs" value="'+esc(filter)+'"><select id="job-filter" aria-label="Filter status" style="width:auto">'+[['active','Active'],['all','All jobs'],['complete','Completed'],['cancelled','Cancelled']].map(([v,t])=>'<option value="'+v+'" '+(statusFilter===v?'selected':'')+'>'+t+'</option>').join('')+'</select></div>'+(jobs.length?jobs.map(j=>'<article class="card clickable" data-action="open-job" data-id="'+j.id+'"><div class="row between"><h3>'+esc(j.title)+'</h3><span class="badge '+j.status+'">'+esc(j.status)+'</span></div><p class="muted">'+esc(j.address||'')+'</p><div class="row"><span>'+esc(j.area||0)+' m²</span><span class="muted">·</span><span>'+esc(j.volume||estimateVolume(j.area||0,j.depth||0,j.waste??10))+' m³ est.</span></div></article>').join(''):empty('No jobs yet','new-job','+ Job'));
 }
 function crewPage(){const crew=live(box.state,'contractors').sort((a,b)=>a.name.localeCompare(b.name));return header('Contractors','', 'new-contractor','+ Person')+(crew.length?crew.map(c=>'<article class="card"><div class="row between"><div><h3>'+esc(c.name)+'</h3><span class="muted">'+esc(c.trade||'')+'</span></div><button class="ghost" data-action="edit-contractor" data-id="'+c.id+'">Edit</button></div><div class="actions">'+(c.phone?'<a class="button secondary" href="tel:'+esc(c.phone.replace(/[^\d+]/g,''))+'">Call</a>':'')+(c.email?'<a class="button ghost" href="mailto:'+esc(c.email)+'">Email</a>':'')+'</div></article>').join(''):empty('No contractors yet','new-contractor','+ Person'));}
@@ -191,7 +191,7 @@ async function requests(id){
  const invites=Object.values(box.state.invitations||{}).filter(i=>i.eventId===id);
  dialog('Work requests',crew.length?crew.map(c=>{
   const i=invites.filter(i=>i.contractorId===c.id).sort((a,b)=>b.createdAt.localeCompare(a.createdAt))[0],queued=Object.values(box.outbox).some(o=>o.eventId===id&&o.contractorId===c.id);
-  return '<div class="card"><h3>'+esc(c.name)+'</h3><span class="badge '+(i?invitationStatus(i,e,box.state.jobs[e.jobId]):'pending')+'">'+esc(queued?'Queued':i?invitationStatus(i,e,box.state.jobs[e.jobId]).replaceAll('-',' '):'Not requested')+'</span><div class="actions"><button '+(queued?'disabled':'')+' data-action="request-email" data-event="'+id+'" data-person="'+c.id+'">Send email</button><button class="secondary" data-action="request-link" data-event="'+id+'" data-person="'+c.id+'">Get request link</button></div></div>';
+  return '<div class="card"><h3>'+esc(c.name)+'</h3><span class="badge '+(i?invitationStatus(i,e,box.state.jobs[e.jobId]):'pending')+'">'+esc(queued?'Queued':i?invitationStatus(i,e,box.state.jobs[e.jobId]).replaceAll('-',' '):'Not requested')+'</span>'+(queued?'<div class="actions"><button class="danger" data-action="cancel-request" data-id="'+Object.values(box.outbox).find(o=>o.eventId===id&&o.contractorId===c.id).id+'">Cancel queued request</button></div>':'')+'<div class="actions"><button '+(queued?'disabled':'')+' data-action="request-email" data-event="'+id+'" data-person="'+c.id+'">Send email</button><button class="secondary" data-action="request-link" data-event="'+id+'" data-person="'+c.id+'">Get request link</button></div></div>';
  }).join(''):'<p>Add contractors to this booking first.</p>');
 }
 async function requestWork(eventId,contractorId,email){
@@ -291,6 +291,7 @@ async function action(name,el){
  if(name==='delete-expense'){if(confirm('Delete this expense?')){await save('expenses',{...box.state.expenses[id],deleted:true});modal.close();}return;}
  if(name==='today'){selected=today();month=selected.slice(0,7);render();return;}
  if(name==='prev-month'||name==='next-month'){const [y,m]=month.split('-').map(Number),d=new Date(y,m-1+(name==='next-month'?1:-1),1,12);month=d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0');render();return;}
+ if(name==='cancel-request'){await updateBox(b=>delete b.outbox[id]);modal.close();render();return;}
  if(name==='login')return loginForm();
  if(name==='sync'){
   if(!box.email)return loginForm();

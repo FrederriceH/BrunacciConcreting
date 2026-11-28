@@ -2,6 +2,8 @@ import assert from 'node:assert/strict';
 import {spawn} from 'node:child_process';
 import {mkdir} from 'node:fs/promises';
 import {chromium,webkit} from 'playwright';
+import sharp from 'sharp';
+const fixturePNG=await sharp({create:{width:20,height:20,channels:3,background:'#999999'}}).png().toBuffer();
 const server=spawn(process.execPath,['scripts/serve.mjs'],{stdio:['ignore','pipe','inherit']});
 await new Promise((resolve,reject)=>{server.stdout.once('data',resolve);server.once('error',reject);});
 await mkdir('screenshots',{recursive:true});
@@ -12,7 +14,7 @@ try{
   await page.goto('http://127.0.0.1:4173');
   await page.getByRole('button',{name:'Use on this phone'}).click();
   await page.locator('[data-view="crew"]').click();
-  await page.locator('[data-action="new-contractor"]').click();
+  await page.locator('[data-action="new-contractor"]').first().click();
   await page.locator('[name="name"]').fill('Pat Worker');
   await page.locator('[name="email"]').fill('pat@example.com');
   await page.getByRole('button',{name:'Save',exact:true}).click();
@@ -34,7 +36,7 @@ try{
   assert.match(await page.locator('main').innerText(),/\$450.00/);
   await page.locator('[data-tab="photos"]').click();
   const chooser=page.waitForEvent('filechooser');await page.locator('[data-action="add-file"][data-category="photo"]').click();
-  await (await chooser).setFiles({name:'site.png',mimeType:'image/png',buffer:Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9Y9ZfX0AAAAASUVORK5CYII=','base64')});
+  await (await chooser).setFiles({name:'site.png',mimeType:'image/png',buffer:fixturePNG});
   await page.getByText('site.png',{exact:false}).first().waitFor();
   await page.evaluate(async()=>{await navigator.serviceWorker.ready;});
   await page.reload();await page.locator('[data-view="jobs"]').waitFor();

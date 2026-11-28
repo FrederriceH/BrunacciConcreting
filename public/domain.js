@@ -46,7 +46,7 @@ export function changedSchedule(a,b){return !a||!b||a.start!==b.start||a.end!==b
 export function invitationStatus(invite,event,job){
   if(!event||event.deleted||!job||job.deleted||job.status==='cancelled')return 'cancelled';
   if(!(event.contractorIds||[]).includes(invite.contractorId))return 'cancelled';
-  if(invite.start!==event.start||invite.end!==event.end||invite.jobId!==event.jobId||invite.address!==(job.address||''))return 'needs-reconfirmation';
+  if((invite.type&&invite.type!==event.type)||invite.start!==event.start||invite.end!==event.end||invite.jobId!==event.jobId||invite.address!==(job.address||''))return 'needs-reconfirmation';
   return invite.status;
 }
 export function icsEscape(value){return String(value??'').replace(/\\/g,'\\\\').replace(/\r?\n/g,'\\n').replace(/;/g,'\\;').replace(/,/g,'\\,').replace(/\r/g,'');}
@@ -67,7 +67,7 @@ export function calendarICS(state,options={},onlyEvent=null,method='PUBLISH'){
     const cancelled=event.deleted||job.deleted||job.status==='cancelled';
     const crew=(event.contractorIds||[]).map(id=>people[id]?.name).filter(Boolean).join(', ');
     const title=String(cfg.titleTemplate||'{person} - Work').replace(/\{(person|job|type)\}/g,(_,k)=>({person:cfg.displayName,job:job.title,type:event.type==='prep'?'Prep':event.type==='pour'?'Pour':'Work'}[k]));
-    lines.push('BEGIN:VEVENT','UID:'+event.id+'@brunacci.app','DTSTAMP:'+stamp(event.updatedAt||'2026-01-01T00:00:00.000Z'),'SEQUENCE:'+(event.version||0),'DTSTART:'+stamp(localUTC(event.start)),'DTEND:'+stamp(localUTC(event.end)),'SUMMARY:'+icsEscape(title),'STATUS:'+(cancelled?'CANCELLED':'CONFIRMED'));
+    lines.push('BEGIN:VEVENT','UID:'+event.id+'@brunacci.app','DTSTAMP:'+stamp([event.updatedAt,job.updatedAt].filter(Boolean).sort().pop()||'2026-01-01T00:00:00.000Z'),'SEQUENCE:'+((event.version||0)+(job.version||0)),'DTSTART:'+stamp(localUTC(event.start)),'DTEND:'+stamp(localUTC(event.end)),'SUMMARY:'+icsEscape(title),'STATUS:'+(cancelled?'CANCELLED':'CONFIRMED'));
     if(cfg.shareLocation)lines.push('LOCATION:'+icsEscape(job.address));
     const details=[];if(cfg.shareCrew&&crew)details.push('Crew: '+crew);if(cfg.shareNotes&&job.notes)details.push(job.notes);
     if(details.length)lines.push('DESCRIPTION:'+icsEscape(details.join('\n')));

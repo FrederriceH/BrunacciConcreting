@@ -62,7 +62,7 @@ async function invitation(request,env,url){
  if(request.method==='POST'){
   const form=await request.formData(),answer=form.get('answer');
   if(!['confirmed','declined'].includes(answer))fail('Choose accept or decline.');
-  const updated={...inv,status:answer,start:event.start,end:event.end,jobId:event.jobId,address:job.address||'',respondedAt:new Date().toISOString()};
+  const updated={...inv,status:answer,start:event.start,end:event.end,type:event.type,jobId:event.jobId,address:job.address||'',respondedAt:new Date().toISOString()};
   await env.DB.prepare('UPDATE invitations SET json=? WHERE id=?').bind(JSON.stringify(updated),inv.id).run();
   return Response.redirect(url.origin+'/invite/'+token,303);
  }
@@ -77,10 +77,10 @@ async function dispatch(request,env,url){
  if(data.email&&(!env.RESEND_API_KEY||!env.EMAIL_FROM))fail('Email is not configured. You can create and share a request link instead.',503);
  if(data.email&&!person.email)fail('Add an email address for this contractor.');
  const existing=await env.DB.prepare('SELECT json FROM invitations WHERE id=?').bind(data.id).first();
- let inv=existing?JSON.parse(existing.json):{id:data.id,eventId:event.id,contractorId:person.id,jobId:event.jobId,address:job.address||'',start:event.start,end:event.end,status:'pending',createdAt:new Date().toISOString(),delivery:'link'};
+ let inv=existing?JSON.parse(existing.json):{id:data.id,eventId:event.id,contractorId:person.id,jobId:event.jobId,address:job.address||'',start:event.start,end:event.end,type:event.type,status:'pending',createdAt:new Date().toISOString(),delivery:'link'};
  if(existing&&(inv.eventId!==event.id||inv.contractorId!==person.id))fail('Request ID already used.',409);
  const token=await signedToken(env,data.id),link=url.origin+'/invite/'+token;
- if(!existing)await env.DB.prepare('INSERT INTO invitations(id,token_hash,event_id,contractor_id,json,expires) VALUES(?,?,?,?,?,?)').bind(inv.id,await hash(token),event.id,person.id,JSON.stringify(inv),Date.now()+180*86400000).run();
+ if(!existing)await env.DB.prepare('INSERT INTO invitations(id,token_hash,event_id,contractor_id,json,expires) VALUES(?,?,?,?,?,?) ON CONFLICT(event_id,contractor_id) DO UPDATE SET id=excluded.id,token_hash=excluded.token_hash,json=excluded.json,expires=excluded.expires').bind(inv.id,await hash(token),event.id,person.id,JSON.stringify(inv),Date.now()+180*86400000).run();
  if(data.email&&inv.delivery!=='sent'){
   const response=await fetch('https://api.resend.com/emails',{method:'POST',headers:{Authorization:'Bearer '+env.RESEND_API_KEY,'Content-Type':'application/json','Idempotency-Key':'brunacci-'+inv.id},body:JSON.stringify({from:env.EMAIL_FROM,to:[person.email],subject:'Work request: '+job.title,text:'Hi '+person.name+',\n\nCan you work this '+event.type+'?\n'+event.start.replace('T',' ')+' to '+event.end.replace('T',' ')+' (Sydney time)\n'+(job.address||'')+'\n\nView details and accept or decline:\n'+link+'\n\nBrunacci Concreting'})});
   if(!response.ok)fail('Email was not confirmed as sent. Retry this request or share its link.',502);
