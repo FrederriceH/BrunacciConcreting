@@ -11,13 +11,15 @@ on:
         required: false
         type: string
 permissions:
-  contents: read
+  contents: write
+  actions: write
 jobs:
   deploy:
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     environment: cloud
     env:
+      GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
       CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
       ADMIN_PASSWORD: ${{ secrets.APP_PASSWORD }}

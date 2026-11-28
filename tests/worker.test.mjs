@@ -35,3 +35,16 @@ test('calendar feeds exclude private details and can be revoked',async()=>{
  await worker.fetch(request('/api/feeds/'+f.id,{method:'DELETE',headers:{Cookie:cookie}}),env);
  assert.equal((await worker.fetch(request(path),env)).status,404);
 });
+
+test('GitHub frontend can sign in and sync without third-party cookies',async()=>{
+ const env=environment();env.WEB_ORIGIN='https://frederriceh.github.io';
+ const origin={Origin:env.WEB_ORIGIN};
+ let r=await worker.fetch(request('/api/login',{method:'OPTIONS',headers:origin}),env);
+ assert.equal(r.status,204);assert.equal(r.headers.get('Access-Control-Allow-Origin'),env.WEB_ORIGIN);
+ r=await worker.fetch(request('/api/login',{method:'POST',headers:origin,body:JSON.stringify({email:'owner@example.com',password:env.ADMIN_PASSWORD})}),env);
+ const data=await r.json();assert.match(data.sessionToken,/^[a-f0-9]{64}$/);
+ r=await worker.fetch(request('/api/state',{headers:{...origin,Authorization:'Bearer '+data.sessionToken}}),env);assert.equal(r.status,200);assert.equal(r.headers.get('Access-Control-Allow-Origin'),env.WEB_ORIGIN);
+ r=await worker.fetch(request('/api/sync',{method:'POST',headers:{...origin,Authorization:'Bearer '+data.sessionToken},body:'{"changes":[]}'}),env);assert.equal(r.status,200);
+ r=await worker.fetch(request('/api/logout',{method:'POST',headers:{...origin,Authorization:'Bearer '+data.sessionToken}}),env);assert.equal(r.status,200);
+ r=await worker.fetch(request('/api/state',{headers:{...origin,Authorization:'Bearer '+data.sessionToken}}),env);assert.equal(r.status,401);
+});

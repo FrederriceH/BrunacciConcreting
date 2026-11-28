@@ -22,6 +22,7 @@
   ],
   "vars": {
     "ACCOUNT_EMAIL": "",
-    "EMAIL_FROM": ""
+    "EMAIL_FROM": "",
+    "WEB_ORIGIN": "https://frederriceh.github.io"
   }
 }

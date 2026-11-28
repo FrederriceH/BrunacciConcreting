@@ -8,7 +8,7 @@ In GitHub → Settings → Pages, choose **GitHub Actions** as the build source 
 The expected URL after a successful deployment is:
 https://frederriceh.github.io/BrunacciConcreting/
 
-This version saves data on the current phone only. **Sign in** is enabled after deploying the backend on Cloudflare, at its own URL. This first release uses same-origin API cookies; a GitHub Pages frontend is not linked to a separate API domain.
+Without a configured backend this saves data on the current phone. After cloud setup, the same GitHub Pages app supports sign-in and online backup. It uses a bearer session over HTTPS so it does not depend on third-party cookies on iPhone. No private token is written into the public repository.
 
 ## 2. Full cloud version
 
@@ -25,7 +25,7 @@ Create a Cloudflare account with Workers, D1 and R2 enabled. In this GitHub repo
 
 Enter secrets in GitHub, not in chat or source files. Review any Cloudflare billing requirements before enabling R2.
 
-Then go to Actions → **Publish cloud app** → **Run workflow**, enter the account email and optional verified email sender, and run it. It provisions the database and photo bucket, applies the schema, deploys the app and sets its secrets. The log gives the app's Worker URL. The cloud deployment is manual so it will not run before you configure credentials.
+Then go to Actions → **Publish cloud app** → **Run workflow**, enter the account email and optional verified email sender, and run it. It provisions the database and photo bucket, applies the schema, deploys the app and sets its secrets. It writes the public backend address into `public/config.json`, then republishes GitHub Pages. The Home Screen app keeps its GitHub Pages address. Work request pages and private calendar feeds use the backend's address. The cloud deployment is manual so it will not run before you configure credentials.
 
 ### Or deploy from a computer
 Use a Cloudflare account with Workers, D1 and R2. R2 availability or usage may require billing setup; review Cloudflare's current plans before enabling it.
@@ -57,9 +57,9 @@ Build and deploy:
 ~~~sh
 npm run deploy
 ~~~
-Use the returned HTTPS Worker URL on every phone. Sign in with `ACCOUNT_EMAIL` and the password above. It hosts the app, API, private calendar feeds and work request pages together.
+Set `apiBase` in `public/config.json` to the returned HTTPS Worker URL, commit it and publish GitHub Pages. Keep using the GitHub Pages URL on each phone. Sign in with `ACCOUNT_EMAIL` and the password above. The backend hosts the API, private calendar feeds and work request pages.
 
-To move existing phone-only data to that URL: export a backup from the old app, open the new URL, sign in, import that backup, then Sync. Move the Home Screen icon to the new URL.
+Existing phone-only jobs stay on the phone. Signing in queues them for cloud backup. On a new phone, open the same GitHub Pages address and sign in to pull saved jobs and settings.
 
 ## 3. Email requests
 Create a Resend account and verify a sender/domain you control. Set `EMAIL_FROM` to that verified sender in `wrangler.jsonc`.

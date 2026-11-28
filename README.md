@@ -2,7 +2,7 @@
 Offline-first phone app for jobs, contractors and work scheduling.
 
 ## Use the app
-The GitHub Pages version works on one phone, including offline saves. The Cloudflare version adds an account, private cloud backup, photos, shared calendars and work-request confirmations.
+The phone app is hosted on GitHub Pages. It works locally without a server, including offline saves. A separate Cloudflare backend adds an account, private cloud backup, photos, shared calendars and work-request confirmations. The app continues to use the GitHub Pages address.
 
 Open in Safari → Share → Add to Home Screen. Open once with internet before relying on offline use.
 

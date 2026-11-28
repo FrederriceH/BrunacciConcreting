@@ -19,8 +19,10 @@ async function readState(env){
  for(const r of invites.results){const i=JSON.parse(r.json);i.effectiveStatus=invitationStatus(i,state.events[i.eventId],state.jobs[state.events[i.eventId]?.jobId]);state.invitations[r.id]=i;}
  return state;
 }
+function sessionToken(request){return request.headers.get('Authorization')?.match(/^Bearer ([a-f0-9]{64})$/)?.[1]||(request.headers.get('Cookie')||'').match(/(?:^|;\s*)brunacci_session=([a-f0-9]{64})(?:;|$)/)?.[1];}
+function trusted(request,env){const origin=request.headers.get('Origin');return origin===new URL(request.url).origin||origin===env.WEB_ORIGIN;}
 async function loggedIn(request,env){
- const token=(request.headers.get('Cookie')||'').match(/(?:^|;\s*)brunacci_session=([a-f0-9]{64})(?:;|$)/)?.[1];
+ const token=sessionToken(request);
  if(!token)return false;
  return !!await env.DB.prepare('SELECT hash FROM sessions WHERE hash=? AND expires>?').bind(await hash(token),Date.now()).first();
 }
@@ -91,7 +93,8 @@ async function dispatch(request,env,url){
 function feedOptions(data){return {name:String(data.name||'Work calendar').slice(0,100),displayName:String(data.displayName||'Sam').slice(0,100),titleTemplate:String(data.titleTemplate||'{person} - Work').slice(0,200),shareLocation:!!data.shareLocation,shareCrew:!!data.shareCrew,shareNotes:!!data.shareNotes,eventTypes:['prep','pour','other'].filter(x=>(data.eventTypes||[]).includes(x)),jobIds:Array.isArray(data.jobIds)?data.jobIds.filter(x=>typeof x==='string'):[]};}
 async function route(request,env){
  const url=new URL(request.url),path=url.pathname;
- if(!['GET','HEAD'].includes(request.method)&&request.headers.get('Origin')!==url.origin)fail('Please use this app to submit changes.',403);
+ if(request.method==='OPTIONS'&&path.startsWith('/api/')){if(!trusted(request,env))fail('Origin not allowed.',403);return new Response(null,{status:204});}
+ if(!['GET','HEAD'].includes(request.method)&&!trusted(request,env))fail('Please use this app to submit changes.',403);
  if(path==='/api/status')return json({configured:configured(env),emailReady:!!(env.RESEND_API_KEY&&env.EMAIL_FROM),photosReady:!!env.PHOTOS,accountEmail:undefined});
  if(path.startsWith('/invite/')||path.startsWith('/calendar/')){
   if(!configured(env))return htmlPage('<h1>Setup required</h1><p>The app owner needs to finish cloud setup.</p>',503);
@@ -112,12 +115,12 @@ async function route(request,env){
    if(diff||String(data.email||'').toLowerCase().trim()!==env.ACCOUNT_EMAIL.toLowerCase().trim())fail('Email or password is incorrect.',401);
    const token=random();await env.DB.prepare('DELETE FROM sessions WHERE expires<?').bind(Date.now()).run();
    await env.DB.prepare('INSERT INTO sessions(hash,expires) VALUES(?,?)').bind(await hash(token),Date.now()+30*86400000).run();
-   return json({email:env.ACCOUNT_EMAIL},200,{'Set-Cookie':'brunacci_session='+token+'; HttpOnly; Secure; SameSite=Strict; Path=/; Max-Age=2592000'});
+   return json({email:env.ACCOUNT_EMAIL,sessionToken:token},200,{'Set-Cookie':'brunacci_session='+token+'; HttpOnly; Secure; SameSite=Strict; Path=/; Max-Age=2592000'});
   }
   if(!await loggedIn(request,env))fail('Sign in to sync with your cloud account.',401);
   if(path==='/api/me')return json({email:env.ACCOUNT_EMAIL});
   if(path==='/api/logout'&&request.method==='POST'){
-   const token=(request.headers.get('Cookie')||'').match(/brunacci_session=([a-f0-9]{64})/)?.[1];if(token)await env.DB.prepare('DELETE FROM sessions WHERE hash=?').bind(await hash(token)).run();
+   const token=sessionToken(request);if(token)await env.DB.prepare('DELETE FROM sessions WHERE hash=?').bind(await hash(token)).run();
    return json({ok:true},200,{'Set-Cookie':'brunacci_session=; HttpOnly; Secure; SameSite=Strict; Path=/; Max-Age=0'});
   }
   if(path==='/api/state'&&request.method==='GET')return json({state:await readState(env)});
@@ -162,6 +165,7 @@ async function route(request,env){
 export default {async fetch(request,env){
  let response;try{response=await route(request,env);}catch(error){response=json({error:error.status?error.message:'The server could not complete this request. Try again.'},error.status||500);}
  const h=new Headers(response.headers);
+ if(env.WEB_ORIGIN&&request.headers.get('Origin')===env.WEB_ORIGIN){h.set('Access-Control-Allow-Origin',env.WEB_ORIGIN);h.set('Vary','Origin');h.set('Access-Control-Allow-Methods','GET, POST, PUT, DELETE, OPTIONS');h.set('Access-Control-Allow-Headers','Authorization, Content-Type');h.set('Access-Control-Max-Age','600');}
  h.set('X-Content-Type-Options','nosniff');h.set('Referrer-Policy','no-referrer');h.set('X-Frame-Options','DENY');
  h.set('Content-Security-Policy',"default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data: https://*.tile.openstreetmap.org; connect-src 'self' https://*.tile.openstreetmap.org; object-src 'none'; base-uri 'self'; frame-ancestors 'none'; form-action 'self'");
  return new Response(response.body,{status:response.status,statusText:response.statusText,headers:h});

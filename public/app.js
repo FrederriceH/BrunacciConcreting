@@ -7,6 +7,7 @@ const dateLabel=d=>new Date(d+'T12:00:00').toLocaleDateString('en-AU',{weekday:'
 const getSettings=()=>({...DEFAULT_SETTINGS,...box.state.settings.main});
 const countPending=()=>Object.keys(box.pending).length+Object.keys(box.outbox).length+Object.keys(box.uploads).length;
 const icons={calendar:'<rect x="3" y="5" width="18" height="16" rx="2"/><path d="M7 3v4m10-4v4M3 10h18"/>',jobs:'<rect x="3" y="6" width="18" height="15" rx="2"/><path d="M8 6V3h8v3M3 12h18m-9-2v4"/>',crew:'<circle cx="9" cy="8" r="3"/><path d="M3 21v-3a6 6 0 0 1 12 0v3m2-16a3 3 0 0 1 0 6m1 3a5 5 0 0 1 3 5v2"/>',gallery:'<rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8" cy="8" r="1"/><path d="m3 17 5-5 4 4 4-6 5 7"/>',more:'<circle cx="5" cy="12" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/>'};
+let publicAPI='';
 let db,box,view='calendar',jobId=null,jobTab='details',selected=today(),month=selected.slice(0,7),filter='',statusFilter='active',galleryFilter='',syncing=false,server={configured:false},syncError='',mapObject,photoURLs=new Map(),serverChecked=false;
 async function openDB(){return new Promise((resolve,reject)=>{const r=indexedDB.open('brunacci-v1',1);r.onupgradeneeded=()=>{r.result.createObjectStore('kv');r.result.createObjectStore('blobs');};r.onsuccess=()=>resolve(r.result);r.onerror=()=>reject(r.error);});}
 async function read(store,key){return new Promise((resolve,reject)=>{const r=db.transaction(store).objectStore(store).get(key);r.onsuccess=()=>resolve(r.result);r.onerror=()=>reject(r.error);});}
@@ -17,8 +18,10 @@ async function save(kind,record){
  validate(kind,record);await updateBox(b=>{const old=b.state[kind]?.[record.id];record={...record,version:old?.version||0,updatedAt:new Date().toISOString()};b.pending=queueChange(b.pending,kind,record,old);b.state[kind][record.id]=record;});
  render();void sync();
 }
+function apiURL(path){const base=box.apiBase||publicAPI;return base?base.replace(/\/$/,'')+'/api/'+path:new URL('./api/'+path,location.href).href;}
+function authHeaders(){return box.token?{Authorization:'Bearer '+box.token}:{};}
 async function api(path,options={}){
- const response=await fetch('./api/'+path,{...options,credentials:'same-origin',cache:'no-store',signal:AbortSignal.timeout(45000),headers:{...(options.body&&typeof options.body==='string'?{'Content-Type':'application/json'}:{}),...options.headers}});
+ const response=await fetch(apiURL(path),{...options,credentials:'same-origin',cache:'no-store',signal:AbortSignal.timeout(45000),headers:{...authHeaders(),...(options.body&&typeof options.body==='string'?{'Content-Type':'application/json'}:{}),...options.headers}});
  let data;try{data=await response.json();}catch{throw Error('Cloud connection is unavailable.');}
  if(!response.ok)throw Object.assign(Error(data.error||'Please try again.'),{status:response.status});return data;
 }
@@ -143,17 +146,18 @@ async function checkServer(){
  catch{server={configured:!!box.serverConfigured};}
 }
 function loginForm(){
- dialog('Sign in','<form>'+field('Email','email',box.email,'email','required autocomplete="username"')+field('Password','password','','password','required autocomplete="current-password"')+'<div class="field-error" role="alert"></div><div class="actions"><button type="submit">Sign in</button><button type="button" class="ghost" data-action="close">Cancel</button></div></form>');
+ dialog('Sign in','<form>'+((!server.configured&&!publicAPI&&!box.apiBase)?field('Backup address','apiBase','','url','required'): '')+field('Email','email',box.email,'email','required autocomplete="username"')+field('Password','password','','password','required autocomplete="current-password"')+'<div class="field-error" role="alert"></div><div class="actions"><button type="submit">Sign in</button><button type="button" class="ghost" data-action="close">Cancel</button></div></form>');
  onForm(async data=>{
+  if(data.get('apiBase')){const address=new URL(data.get('apiBase'));if(address.protocol!=='https:'&&!['localhost','127.0.0.1'].includes(address.hostname))throw Error('Use an HTTPS backup address.');await updateBox(b=>{b.apiBase=address.origin;b.token='';});}
   await checkServer();if(!server.configured)throw Error('Cloud hosting is not configured yet. Use on this phone for now.');
   const result=await api('login',{method:'POST',body:JSON.stringify(Object.fromEntries(data))});
-  await updateBox(b=>{b.email=result.email;b.usingLocal=true;});await sync();
+  await updateBox(b=>{b.email=result.email;b.token=result.sessionToken;b.usingLocal=true;});await sync();
  });
 }
 async function fileBlob(id){
  let blob=await read('blobs',id);
  if(!blob&&navigator.onLine&&box.email){
-  const r=await fetch('./api/files/'+id,{cache:'no-store'});if(!r.ok)throw Error(r.status===401?'Sign in to download this file.':'File is not available online yet.');
+  const r=await fetch(apiURL('files/'+id),{cache:'no-store',headers:authHeaders(),credentials:'same-origin',signal:AbortSignal.timeout(45000)});if(!r.ok)throw Error(r.status===401?'Sign in to download this file.':'File is not available online yet.');
   blob=await r.blob();await write('blobs',id,blob);
  }
  if(!blob)throw Error('This file has not been saved on this phone. Open it when online.');
@@ -359,7 +363,9 @@ document.addEventListener('visibilitychange',()=>{if(!document.hidden)void check
 setInterval(()=>{if(!document.hidden)void sync();},60000);
 async function start(){
  db=await openDB();box=await read('kv','box')||{state:emptyState(),pending:{},uploads:{},outbox:{},links:{},conflicts:[],email:'',usingLocal:false,lastSync:null};
- await write('kv','box',box);render();await checkServer();
+ await write('kv','box',box);render();
+ try{const r=await fetch('./config.json',{cache:'no-store',signal:AbortSignal.timeout(3000)});const c=await r.json();if(c.apiBase){publicAPI=c.apiBase;await updateBox(b=>{b.defaultAPI=publicAPI;});}}catch{publicAPI=box.defaultAPI||'';}
+ await checkServer();
  if(server.configured&&!box.email){try{const me=await api('me');await updateBox(b=>{b.email=me.email;b.usingLocal=true;});}catch{}}
  render();void sync();
  if('serviceWorker' in navigator){
