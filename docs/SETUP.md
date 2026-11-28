@@ -33,3 +33,5 @@ Connect Google from a day’s **Crew** screen. Contractors accept the normal cal
 
 ### Google Calendar sign-in and automatic work invitations
 Configure the OAuth web application Client ID in public/config.json (googleClientId) once, enable Calendar API and allow the GitHub Pages origin in Google Cloud. Never add a client secret or refresh token to the public repository. The app then shows Sign in with Google in More. An unexpired browser session can be reused; Google requires a new user gesture once it expires. Future assigned work is automatically invited once connected; missing email is flagged. The signed-in account's primary calendar is used. ZIP exports contain saved photo bytes, not necessarily original camera resolution.
+
+See [Calendar bridge](CALENDAR-BRIDGE.md) for an alternative to OAuth and manual no-setup calendar links.

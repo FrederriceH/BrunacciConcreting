@@ -1,5 +1,5 @@
 import test from 'node:test';import assert from 'node:assert/strict';
-import {GoogleCalendar,requestPayload,sharedPayload,responseStatus} from '../public/google-calendar.js';
+import {GoogleCalendar,requestPayload,sharedPayload,responseStatus,googleEventURL} from '../public/google-calendar.js';
 import {emptyState} from '../public/domain.js';
 function fixture(){const state=emptyState();state.jobs.j={id:'j',title:'Driveway',address:'1 Work Rd',notes:'PRIVATE',status:'planned'};state.contractors.c={id:'c',name:'Pat',email:'pat@example.com',rate:500};state.events.e={id:'e',jobId:'j',type:'prep',start:'2099-12-02T07:00',end:'2099-12-02T15:00',contractorIds:['c']};return state;}
 function calendar(){const remote=new Map(),calls=[];const client=new GoogleCalendar(()=>'',async(url,options)=>{calls.push({url,...options});const u=new URL(url),id=u.pathname.split('/events/')[1];
@@ -29,3 +29,6 @@ test('shared calendar updates are idempotent and removed sharing cancels entries
 });
 
 test('assigned crew are automatically invited once and removal cancels the invitation',async()=>{const {client,calls}=calendar(),s=fixture();let changes=await client.synchronize(s);assert.equal(changes.length,1);const inv=changes[0].record;s.invitations[inv.id]=inv;assert.equal((await client.synchronize(s)).length,0);assert.equal(calls.filter(c=>c.method==='POST').length,1);s.events.e.contractorIds=[];changes=await client.synchronize(s);assert.equal(changes[0].record.status,'cancelled');assert.ok(calls.some(c=>c.method==='DELETE'));});
+
+test('Google event editor link includes time, address and contractor',()=>{const s=fixture(),u=new URL(googleEventURL(s.events.e,s.jobs.j,s.contractors));assert.equal(u.hostname,'calendar.google.com');assert.equal(u.searchParams.get('add'),'pat@example.com');assert.equal(u.searchParams.get('location'),'1 Work Rd');assert.match(u.searchParams.get('dates'),/^\d{8}T\d{6}Z\/\d{8}T\d{6}Z$/);});
+test('bridge tests connection before saving and forwards event requests',async()=>{const requests=[];const c=new GoogleCalendar(()=>'',async(url,options)=>{requests.push(JSON.parse(options.body));return Response.json({ok:true,data:{id:'test'}})});await c.connectBridge('https://script.google.com/macros/s/abc/exec','a'.repeat(64));assert.equal(c.connected,true);await c.call('/test');assert.equal(requests[0].path,'ping');assert.equal(requests[1].path,'/test');});

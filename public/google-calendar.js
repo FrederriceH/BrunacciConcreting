@@ -1,4 +1,11 @@
 import {localUTC,invitationStatus} from './domain.js';
+export function googleEventURL(event,job,people){
+ const stamp=v=>localUTC(v).replace(/[-:]/g,'').replace(/\.\d{3}Z$/,'Z');
+ const guests=[...new Set((event.contractorIds||[]).map(id=>people[id]).filter(p=>p&&!p.deleted&&p.email).map(p=>p.email))];
+ const params=new URLSearchParams({action:'TEMPLATE',text:'Brunacci · '+event.type+' · '+job.title,dates:stamp(event.start)+'/'+stamp(event.end),ctz:'Australia/Sydney',location:job.address||''});
+ if(guests.length)params.set('add',guests.join(','));
+ return 'https://calendar.google.com/calendar/render?'+params;
+}
 export const responseStatus=value=>({accepted:'confirmed',declined:'declined',tentative:'pending',needsAction:'pending'}[value]||'pending');
 export function requestPayload(event,job,person,id){
  return {summary:'Brunacci · '+(event.type==='excavate'?'Excavate':event.type==='pour'?'Pour':event.type==='prep'?'Prep':'Work')+' · '+job.title,location:job.address||'',start:{dateTime:localUTC(event.start),timeZone:'Australia/Sydney'},end:{dateTime:localUTC(event.end),timeZone:'Australia/Sydney'},attendees:[{email:person.email,responseStatus:'needsAction'}],guestsCanModify:false,guestsCanInviteOthers:false,guestsCanSeeOtherGuests:false,extendedProperties:{private:{brunacciKind:'request',brunacciId:id}}};
@@ -11,11 +18,11 @@ export function sharedPayload(event,job,profile,people){
 async function eventID(text){return 'b'+Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(text))),x=>x.toString(16).padStart(2,'0')).join('');}
 export class GoogleCalendar{
  constructor(clientId,fetcher=(...args)=>fetch(...args)){this.clientId=clientId;this.fetcher=fetcher;this.token='';this.expires=0;}
- get connected(){return !!this.token&&Date.now()<this.expires;}
- get remembered(){try{return !!localStorage.getItem('brunacci-calendar-connected');}catch{return false;}}
- restore(){try{const s=JSON.parse(sessionStorage.getItem('brunacci-calendar-session')||'null');if(s?.client===this.clientId()&&s.expires>Date.now()){this.token=s.token;this.expires=s.expires;}}catch{}}
+ get connected(){return !!this.bridge||!!this.token&&Date.now()<this.expires;}
+ get remembered(){try{return !!this.bridge||!!localStorage.getItem('brunacci-calendar-connected');}catch{return false;}}
+ restore(){try{const b=JSON.parse(localStorage.getItem('brunacci-calendar-bridge')||'null');if(b&&/^https:\/\/script\.google\.com\/macros\/s\/[A-Za-z0-9_-]+\/exec$/.test(b.url)&&/^[a-f0-9]{64}$/.test(b.key))this.bridge=b;}catch{}try{const s=JSON.parse(sessionStorage.getItem('brunacci-calendar-session')||'null');if(s?.client===this.clientId()&&s.expires>Date.now()){this.token=s.token;this.expires=s.expires;}}catch{}}
  remember(){try{sessionStorage.setItem('brunacci-calendar-session',JSON.stringify({client:this.clientId(),token:this.token,expires:this.expires}));localStorage.setItem('brunacci-calendar-connected','1');}catch{}}
- forget(){this.token='';this.expires=0;try{sessionStorage.removeItem('brunacci-calendar-session');localStorage.removeItem('brunacci-calendar-connected');}catch{}}
+ forget(){this.bridge=null;this.token='';this.expires=0;try{sessionStorage.removeItem('brunacci-calendar-session');localStorage.removeItem('brunacci-calendar-connected');localStorage.removeItem('brunacci-calendar-bridge');}catch{}}
  connect(){
   if(!this.clientId())return Promise.reject(Error('Set a Google Calendar client ID under Calendar options first.'));
   if(!window.google?.accounts?.oauth2)return Promise.reject(Error('Calendar sign-in is loading. Try again.'));
@@ -24,7 +31,20 @@ export class GoogleCalendar{
    client.requestAccessToken({prompt:''});
   });
  }
+ async connectBridge(url,key){
+  url=url.trim();key=key.trim().toLowerCase();
+  if(!/^https:\/\/script\.google\.com\/macros\/s\/[A-Za-z0-9_-]+\/exec$/.test(url)||!/^[a-f0-9]{64}$/.test(key))throw Error('Check the deployment URL and 64-character connection key.');
+  const next={url,key};await this.bridgeCall(next,'ping',{});this.bridge=next;
+  try{localStorage.setItem('brunacci-calendar-bridge',JSON.stringify(next));}catch{}
+ }
+ async bridgeCall(bridge,path,options){
+  const r=await this.fetcher(bridge.url,{method:'POST',headers:{'Content-Type':'text/plain;charset=utf-8'},body:JSON.stringify({key:bridge.key,path,method:options.method||'GET',payload:options.body?JSON.parse(options.body):null}),credentials:'omit',redirect:'follow',signal:AbortSignal.timeout(30000)});
+  let result;try{result=await r.json();}catch{throw Error('Calendar bridge did not return a response. Check deployment permissions.');}
+  if(!r.ok||!result.ok)throw Object.assign(Error(result.error||'Calendar bridge request failed.'),{status:result.status||r.status});
+  return result.data||{};
+ }
  async call(path,options={}){
+  if(this.bridge)return this.bridgeCall(this.bridge,path,options);
   if(!this.connected)throw Error('Connect Google Calendar first.');
   const response=await this.fetcher('https://www.googleapis.com/calendar/v3/calendars/primary/events'+path,{...options,signal:AbortSignal.timeout(30000),headers:{Authorization:'Bearer '+this.token,'Content-Type':'application/json'}});
   if(response.status===401){this.token='';try{sessionStorage.removeItem('brunacci-calendar-session');}catch{}throw Error('Reconnect Google Calendar.');}
