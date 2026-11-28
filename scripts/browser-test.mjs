@@ -3,7 +3,7 @@ import {spawn} from 'node:child_process';
 import {mkdir} from 'node:fs/promises';
 import {chromium,webkit} from 'playwright';
 import sharp from 'sharp';
-async function attachConnection(target){await target.route('https://portal.spatial.nsw.gov.au/**',route=>route.fulfill({json:{features:[]}}));await target.route('https://mapsq.six.nsw.gov.au/**',route=>route.fulfill({json:{addressResult:{addresses:[]}}}));await target.route('https://photon.komoot.io/**',route=>route.fulfill({json:{features:[]}}));}
+async function attachConnection(target){await target.route('https://portal.spatial.nsw.gov.au/**',route=>route.fulfill({headers:{'Access-Control-Allow-Origin':'*'},json:{features:[]}}));await target.route('https://mapsq.six.nsw.gov.au/**',route=>route.fulfill({headers:{'Access-Control-Allow-Origin':'*'},json:{addressResult:{addresses:[]}}}));await target.route('https://photon.komoot.io/**',route=>route.fulfill({headers:{'Access-Control-Allow-Origin':'*'},json:{features:[]}}));}
 const fixturePNG=await sharp({create:{width:20,height:20,channels:3,background:'#999999'}}).png().toBuffer();
 let server;
 async function startServer(){server=spawn(process.execPath,['scripts/serve.mjs'],{stdio:['ignore','pipe','inherit']});await new Promise((resolve,reject)=>{server.stdout.once('data',resolve);server.once('error',reject);});}
@@ -124,7 +124,7 @@ try{
    });
   };
   await attachBackup(context,page);
-  await page.locator('[data-view="more"]').click();await page.locator('[data-action="login"]').first().click();
+  await page.locator('[data-view="more"]').click();await page.locator('[data-action="connect-calendar"]').first().click();await page.locator('[data-action="bridge-calendar"]').click();await page.getByRole('button',{name:'Copy setup code',exact:true}).waitFor();await page.getByRole('button',{name:'Close',exact:true}).click();await page.locator('[data-action="login"]').first().click();
   await page.locator('[name="token"]').fill('test-key');
   await page.getByRole('button',{name:'Connect',exact:true}).click();await page.locator('#modal').waitFor({state:'hidden'});
   await page.getByText('Backed up',{exact:true}).waitFor();

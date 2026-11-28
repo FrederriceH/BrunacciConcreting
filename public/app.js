@@ -334,8 +334,14 @@ async function requestWork(eventId,contractorId,email){
  }else if(syncError)throw Error(syncError);
  else toast('Invite queued.'); 
 }
+let bridgeScriptText='';
 function calendarConnection(){
- dialog('Google Calendar','<div class="actions"><button data-action="oauth-calendar">Sign in with Google</button><button class="secondary" data-action="bridge-calendar">Persistent Google connection</button>'+(googleCalendar.connected||googleCalendar.remembered?'<button class="ghost" data-action="disconnect-calendar">Disconnect</button>':'')+'</div>');
+ dialog('Google Calendar','<div class="actions"><button data-action="bridge-calendar">Set up persistent connection</button><button class="secondary" data-action="oauth-calendar">Google sign-in</button>'+(googleCalendar.connected||googleCalendar.remembered?'<button class="ghost" data-action="disconnect-calendar">Disconnect</button>':'')+'</div>');
+}
+async function bridgeSetup(){
+ const response=await fetch('./calendar-bridge.gs');if(!response.ok)throw Error('Setup is unavailable. Refresh the app and try again.');bridgeScriptText=await response.text();
+ dialog('Stay connected to Google','<details '+(!googleCalendar.bridge?'open':'')+'><summary>One-time Google setup</summary><ol class="setup-steps"><li>Copy the code below, open Google setup, and paste it into the new project.</li><li>In Google, add <b>Services → Google Calendar API</b>.</li><li>Choose <b>setup → Run</b> and approve Google’s calendar access. Keep the connection key shown in the execution log.</li><li>Choose <b>Deploy → New deployment → Web app</b>. Set <b>Execute as: Me</b> and <b>Who has access: Anyone</b>. Deploy and copy the web app URL.</li></ol><div class="actions"><button data-action="copy-bridge-code">Copy setup code</button><a class="button secondary" href="https://script.new" target="_blank" rel="noopener noreferrer">Open Google setup</a></div></details><form>'+field('Google web app URL','bridgeUrl',googleCalendar.bridge?.url||'','url','required autocomplete="off"')+field('Connection key','bridgeKey','','password','required autocomplete="off"')+formEnd('Connect Google'));
+ onForm(async data=>{await googleCalendar.connectBridge(data.get('bridgeUrl'),data.get('bridgeKey'));calendarError='';await sync();toast('Google Calendar connected.');});
 }
 function calendarSettings(){
  const s=getSettings();
@@ -455,12 +461,14 @@ async function action(name,el){
  if(name==='requests')return requests(id);
  if(name==='request-email'||name==='request-link')return requestWork(el.dataset.event,el.dataset.person,name==='request-email');
  if(name==='calendar-connection')return calendarConnection();
- if(name==='connect-calendar'){
+ if(name==='connect-calendar')return calendarConnection();
+ if(name==='legacy-connect-calendar'){
   if(publicConfig.googleClientId||getSettings().googleClientId){await googleCalendar.connect();calendarError='';modal.close();await sync();toast(googleCalendar.connected?'Google Calendar connected.':'Reconnect Google Calendar.');return;}
   dialog('Connect Google Calendar','<p>For one-tap manual calendar events, use Google Calendar on any scheduled day. No setup needed.</p><p>For automatic invitations, connect a Google-hosted calendar bridge once. It remains connected without hourly sign-in.</p><form>'+field('Google script deployment URL','bridgeUrl',googleCalendar.bridge?.url||'','url','required')+field('Connection key','bridgeKey','','password','required autocomplete="off"')+formEnd('Connect bridge')+'<div class="actions"><a class="button secondary" href="https://github.com/FrederriceH/BrunacciConcreting/blob/main/docs/CALENDAR-BRIDGE.md" target="_blank" rel="noopener noreferrer">Bridge setup</a>'+((getSettings().googleClientId||publicConfig.googleClientId)?'<button class="ghost" data-action="oauth-calendar">Sign in with Google</button>':'')+(googleCalendar.connected?'<button class="danger" data-action="disconnect-calendar">Disconnect</button>':'')+'</div>');
   onForm(async data=>{await googleCalendar.connectBridge(data.get('bridgeUrl'),data.get('bridgeKey'));calendarError='';await sync();toast('Calendar connected.');});return;
  }
- if(name==='bridge-calendar'){dialog('Persistent Google connection','<form>'+field('Google script URL','bridgeUrl',googleCalendar.bridge?.url||'','url','required')+field('Connection key','bridgeKey','','password','required autocomplete="off"')+formEnd('Connect')+'<p><a target="_blank" rel="noopener" href="https://github.com/FrederriceH/BrunacciConcreting/blob/main/docs/CALENDAR-BRIDGE.md">One-time setup</a></p>');onForm(async data=>{await googleCalendar.connectBridge(data.get('bridgeUrl'),data.get('bridgeKey'));await sync();toast('Google Calendar connected.');});return;}
+ if(name==='bridge-calendar')return bridgeSetup();
+ if(name==='copy-bridge-code'){try{await navigator.clipboard.writeText(bridgeScriptText);toast('Setup code copied.');}catch{dialog('Copy setup code','<textarea readonly style="height:55vh">'+esc(bridgeScriptText)+'</textarea><button data-action="bridge-calendar">Back to setup</button>');}return;}
  if(name==='oauth-calendar'){await googleCalendar.connect();calendarError='';modal.close();await sync();toast('Calendar connected.');return;}
  if(name==='disconnect-calendar'){if(!confirm('Disconnect Google Calendar on this phone? Existing events will remain in Google Calendar.'))return;googleCalendar.forget();calendarError='';modal.close();render();return;}
  if(name==='calendar-settings')return calendarSettings();
