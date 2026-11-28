@@ -1,3 +1,3 @@
 # Brunacci app
 
-Offline-first iPhone PWA with jobs, reusable contractors, scheduling, photos, receipts, expenses, map pins, private calendar feeds, and contractor confirmations. The app calendar is authoritative. Work request dispatch and cloud backup require the configured live backend. See SETUP.md.
+GitHub Pages hosts the app. A private GitHub repository stores backup records and photos. Google Calendar's browser API delivers calendar invitations and responses. No separate custom server is required. See SETUP.md.

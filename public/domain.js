@@ -1,4 +1,4 @@
-export const KINDS = ['jobs','contractors','events','expenses','files','settings'];
+export const KINDS = ['jobs','contractors','events','expenses','files','settings','invitations','feeds'];
 export const DEFAULT_SETTINGS = {id:'main',displayName:'Sam',timezone:'Australia/Sydney',titleTemplate:'{person} - Work',shareLocation:true,shareCrew:false,shareNotes:false,eventTypes:['prep','pour'],jobIds:[]};
 export function emptyState(){return Object.fromEntries(KINDS.map(k=>[k,{}]));}
 export function live(state,kind){return Object.values(state[kind]||{}).filter(r=>!r.deleted);}
@@ -77,7 +77,7 @@ export function calendarICS(state,options={},onlyEvent=null,method='PUBLISH'){
 }
 export function queueChange(pending,kind,record,previous){
   const key=kind+':'+record.id,old=pending[key];
-  return {...pending,[key]:{kind,id:record.id,baseVersion:old?old.baseVersion:(previous?.version||0),record:structuredClone(record)}};
+  return {...pending,[key]:{kind,id:record.id,baseVersion:old?old.baseVersion:(previous?.version||0),opId:crypto.randomUUID(),record:structuredClone(record)}};
 }
 export function integrateSync(local,pending,snapshot,result){
   const state=structuredClone(result.state),next=structuredClone(pending);

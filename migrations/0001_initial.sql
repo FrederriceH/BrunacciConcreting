@@ -1,7 +1,0 @@
-CREATE TABLE IF NOT EXISTS records (kind TEXT NOT NULL,id TEXT NOT NULL,json TEXT NOT NULL,version INTEGER NOT NULL,PRIMARY KEY(kind,id));
-CREATE TABLE IF NOT EXISTS sessions (hash TEXT PRIMARY KEY,expires INTEGER NOT NULL);
-CREATE TABLE IF NOT EXISTS login_attempts (key TEXT PRIMARY KEY,count INTEGER NOT NULL,expires INTEGER NOT NULL);
-CREATE TABLE IF NOT EXISTS invitations (id TEXT PRIMARY KEY,token_hash TEXT UNIQUE NOT NULL,event_id TEXT NOT NULL,contractor_id TEXT NOT NULL,json TEXT NOT NULL,expires INTEGER NOT NULL);
-CREATE INDEX IF NOT EXISTS invitation_event ON invitations(event_id,contractor_id);
-CREATE TABLE IF NOT EXISTS feeds (id TEXT PRIMARY KEY,token_hash TEXT UNIQUE NOT NULL,json TEXT NOT NULL,revoked INTEGER NOT NULL DEFAULT 0);
-CREATE UNIQUE INDEX IF NOT EXISTS invitation_booking_person ON invitations(event_id,contractor_id);
