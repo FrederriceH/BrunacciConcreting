@@ -10,7 +10,7 @@ export function sharedPayload(event,job,profile,people){
 }
 async function eventID(text){return 'b'+Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(text))),x=>x.toString(16).padStart(2,'0')).join('');}
 export class GoogleCalendar{
- constructor(clientId,fetcher=fetch){this.clientId=clientId;this.fetcher=fetcher;this.token='';this.expires=0;}
+ constructor(clientId,fetcher=(...args)=>fetch(...args)){this.clientId=clientId;this.fetcher=fetcher;this.token='';this.expires=0;}
  get connected(){return !!this.token&&Date.now()<this.expires;}
  connect(){
   if(!this.clientId())return Promise.reject(Error('Set a Google Calendar client ID under Calendar options first.'));
@@ -29,7 +29,7 @@ export class GoogleCalendar{
  }
  async put(id,payload){
   let old;try{old=await this.call('/'+id);}catch(e){if(e.status!==404&&e.status!==410)throw e;}
-  if(old?.status==='cancelled')return this.call('?sendUpdates=all',{method:'POST',body:JSON.stringify({...payload,id:await eventID(id+Date.now())})});
+  if(old?.status==='cancelled')return this.call('?sendUpdates=all',{method:'POST',body:JSON.stringify({...payload,id:await eventID(id+JSON.stringify(payload))})});
   if(old)return this.call('/'+id+'?sendUpdates=all',{method:'PATCH',body:JSON.stringify(payload)});
   return this.call('?sendUpdates=all',{method:'POST',body:JSON.stringify({...payload,id})});
  }
@@ -69,7 +69,7 @@ export class GoogleCalendar{
     const old=next.remote[event.id];
     if(!old&&localUTC(event.end)<new Date().toISOString())continue;
     keep.add(event.id);
-    const payload=sharedPayload(event,job,profile,state.contractors),signature=JSON.stringify(payload);
+    const payload=sharedPayload(event,job,profile,state.contractors),signature=await eventID(JSON.stringify(payload));
     if(old?.signature===signature)continue;
     const result=await this.put(old?.googleId||await eventID('share:'+profile.id+':'+event.id),payload);
     next.remote[event.id]={googleId:result.id,signature};changed=true;

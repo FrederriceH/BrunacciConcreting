@@ -23,7 +23,7 @@ export function localUTC(value,zone='Australia/Sydney'){
 }
 export function validate(kind,record){
   if(!KINDS.includes(kind)||!record||typeof record!=='object'||Array.isArray(record))throw Error('Invalid record.');
-  if(!/^[a-zA-Z0-9_-]{1,100}$/.test(record.id||''))throw Error('Invalid record ID.');
+  if(['__proto__','constructor','prototype'].includes(record.id)||!/^[a-zA-Z0-9_-]{1,100}$/.test(record.id||''))throw Error('Invalid record ID.');
   if(JSON.stringify(record).length>100000)throw Error('Record is too large.');
   if(kind==='jobs'&&!String(record.title||'').trim())throw Error('Give the job a name.');
   if(kind==='contractors'){

@@ -3,7 +3,7 @@ const enc=new TextEncoder(),dec=new TextDecoder();
 export function encode64(bytes){let s='';for(let i=0;i<bytes.length;i+=32768)s+=String.fromCharCode(...bytes.subarray(i,i+32768));return btoa(s);}
 export function decode64(value){return Uint8Array.from(atob(value.replace(/\s/g,'')),c=>c.charCodeAt(0));}
 export class GitHubBackup {
- constructor(config,fetcher=fetch){if(!/^[\w.-]+\/[\w.-]+$/.test(config.repository||''))throw Error('Enter a repository as owner/name.');this.config=config;this.fetcher=fetcher;this.root='https://api.github.com/repos/'+config.repository;this.branch=config.branch||'main';}
+ constructor(config,fetcher=(...args)=>fetch(...args)){if(!/^[\w.-]+\/[\w.-]+$/.test(config.repository||''))throw Error('Enter a repository as owner/name.');this.config=config;this.fetcher=fetcher;this.root='https://api.github.com/repos/'+config.repository;this.branch=config.branch||'main';}
  async call(url,options={},raw=false){
   const response=await this.fetcher(url,{...options,cache:'no-store',signal:AbortSignal.timeout(45000),headers:{Authorization:'Bearer '+this.config.token,Accept:raw?'application/vnd.github.raw+json':'application/vnd.github+json','X-GitHub-Api-Version':'2022-11-28',...(options.body?{'Content-Type':'application/json'}:{}),...options.headers}});
   if(!response.ok){let message;try{message=(await response.json()).message;}catch{}throw Object.assign(Error(response.status===401?'Backup access key expired or is incorrect.':response.status===403||response.status===429?'GitHub backup access or rate limit needs attention.':message||'GitHub backup is unavailable.'),{status:response.status});}
