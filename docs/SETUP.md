@@ -20,9 +20,9 @@ npx wrangler login
 npx wrangler d1 create brunacci
 npx wrangler r2 bucket create brunacci-photos
 ~~~
-Copy the returned D1 database ID into \`wrangler.jsonc\`, replacing \`REPLACE_WITH_YOUR_D1_DATABASE_ID\`.
+Add the returned D1 database ID as `database_id` in the `d1_databases` entry in `wrangler.jsonc`. Wrangler also supports automatic resource creation when no ID is provided.
 
-Set \`ACCOUNT_EMAIL\` to the business owner's email in \`wrangler.jsonc\`. This is the account used to sign in. This version supports one business account shared across the owner's devices; contractors use individual invitation links.
+Set `ACCOUNT_EMAIL` to the business owner's email in `wrangler.jsonc`. This is the account used to sign in. This version supports one business account shared across the owner's devices; contractors use individual invitation links.
 
 Initialise the database:
 ~~~sh
@@ -40,12 +40,12 @@ Build and deploy:
 ~~~sh
 npm run deploy
 ~~~
-Use the returned HTTPS Worker URL on every phone. Sign in with \`ACCOUNT_EMAIL\` and the password above. It hosts the app, API, private calendar feeds and work request pages together.
+Use the returned HTTPS Worker URL on every phone. Sign in with `ACCOUNT_EMAIL` and the password above. It hosts the app, API, private calendar feeds and work request pages together.
 
 To move existing phone-only data to that URL: export a backup from the old app, open the new URL, sign in, import that backup, then Sync. Move the Home Screen icon to the new URL.
 
 ## 3. Email requests
-Create a Resend account and verify a sender/domain you control. Set \`EMAIL_FROM\` to that verified sender in \`wrangler.jsonc\`.
+Create a Resend account and verify a sender/domain you control. Set `EMAIL_FROM` to that verified sender in `wrangler.jsonc`.
 ~~~sh
 npx wrangler secret put RESEND_API_KEY
 npm run deploy
@@ -53,7 +53,7 @@ npm run deploy
 Until email is configured, signed-in users can use **Get request link** and share it manually. Sending is explicit; assigning contractors does not email them.
 
 ## 4. Wife's calendar
-In **More → Calendar options**, set the name and title (for example \`Sam - Work\`), booking types, jobs, and which details to share. Leave private notes and crew names off unless needed.
+In **More → Calendar options**, set the name and title (for example `Sam - Work`), booking types, jobs, and which details to share. Leave private notes and crew names off unless needed.
 
 In **Shared calendars → Create calendar link**, use **Open in Calendar**, or copy the HTTPS URL and add it as a subscription in Apple Calendar or Google Calendar's **Other calendars → From URL**.
 

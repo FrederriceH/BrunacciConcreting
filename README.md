@@ -33,7 +33,7 @@ npm test
 npm run check
 npm run dev
 ~~~
-The build fetches the original business logo from brunacciconcreting.com and vendors Leaflet for offline loading. The emitted \`dist/assets/branding.json\` records the original asset URL, or null if the website could not be reached.
+The build fetches the original business logo from brunacciconcreting.com and vendors Leaflet for offline loading. The emitted `dist/assets/branding.json` records the original asset URL, or null if the website could not be reached.
 
 GitHub Actions tests calendar privacy, daylight saving, confirmations, authentication, conflict handling, and phone workflows in Chromium and WebKit, including offline reloads and photo persistence.
 
