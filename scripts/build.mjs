@@ -43,6 +43,5 @@ for(const [path,url] of [
 ]){
  const r=await get(url);await writeFile('dist/assets/'+path,Buffer.from(await r.arrayBuffer()));
 }
-await cp('docs/calendar-bridge.gs','dist/calendar-bridge.gs');
 await writeFile('dist/assets/branding.json',JSON.stringify({originalLogo:selected?.url||null,source:'https://brunacciconcreting.com/'}));
 console.log('Built offline app in dist/');

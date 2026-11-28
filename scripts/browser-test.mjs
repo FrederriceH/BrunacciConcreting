@@ -124,7 +124,7 @@ try{
    });
   };
   await attachBackup(context,page);
-  await page.locator('[data-view="more"]').click();await page.locator('[data-action="connect-calendar"]').first().click();await page.locator('[data-action="bridge-calendar"]').click();await page.getByRole('button',{name:'Copy setup code',exact:true}).waitFor();await page.getByRole('button',{name:'Close',exact:true}).click();await page.locator('[data-action="login"]').first().click();
+  await page.locator('[data-view="more"]').click();await page.locator('[data-action="login"]').first().click();
   await page.locator('[name="token"]').fill('test-key');
   await page.getByRole('button',{name:'Connect',exact:true}).click();await page.locator('#modal').waitFor({state:'hidden'});
   await page.getByText('Backed up',{exact:true}).waitFor();
