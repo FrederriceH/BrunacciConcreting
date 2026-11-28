@@ -69,23 +69,45 @@ try{
   
   if(name==='webkit')await startServer();else await context.setOffline(false);
   const backupFiles=new Map();let revision=0;
-  const routeBackup=async route=>{
-   const req=route.request(),u=new URL(req.url()),path=decodeURIComponent(u.pathname.split('/contents/')[1]||''),headers={'Access-Control-Allow-Origin':'*','Access-Control-Allow-Headers':'Authorization, Accept, Content-Type, X-GitHub-Api-Version','Access-Control-Allow-Methods':'GET, PUT, OPTIONS'};
-   if(req.method()==='OPTIONS'){await route.fulfill({status:204,headers});return;}
-   if(!path){await route.fulfill({headers,contentType:'application/json',body:JSON.stringify({private:true,default_branch:'main',owner:{login:'Fred'},permissions:{push:true}})});return;}
-   if(req.method()==='PUT'){const data=req.postDataJSON(),old=backupFiles.get(path);if((old?.sha||undefined)!==(data.sha||undefined)){await route.fulfill({status:409,headers,contentType:'application/json',body:'{"message":"Conflict"}'});return;}backupFiles.set(path,{sha:String(++revision),content:data.content});await route.fulfill({headers,contentType:'application/json',body:'{"ok":true}'});return;}
-   const file=backupFiles.get(path);if(!file){await route.fulfill({status:404,headers,contentType:'application/json',body:'{"message":"Not Found"}'});return;}
-   if(req.headers().accept==='application/vnd.github.raw+json'){await route.fulfill({headers,contentType:'application/octet-stream',body:Buffer.from(file.content,'base64')});return;}
-   await route.fulfill({headers,contentType:'application/json',body:JSON.stringify({...file,encoding:'base64'})});
+  const mockRequest=({url,method,body,headers:requestHeaders={}})=>{
+   const u=new URL(url),path=decodeURIComponent(u.pathname.split('/contents/')[1]||''),headers={'Access-Control-Allow-Origin':'*','Access-Control-Allow-Headers':'Authorization, Accept, Content-Type, X-GitHub-Api-Version','Access-Control-Allow-Methods':'GET, PUT, OPTIONS','Content-Type':'application/json'};
+   if(method==='OPTIONS')return {status:204,headers,body:''};
+   if(!path)return {status:200,headers,body:JSON.stringify({private:true,default_branch:'main',owner:{login:'Fred'},permissions:{push:true}})};
+   if(method==='PUT'){const data=JSON.parse(body),old=backupFiles.get(path);if((old?.sha||undefined)!==(data.sha||undefined))return {status:409,headers,body:'{"message":"Conflict"}'};backupFiles.set(path,{sha:String(++revision),content:data.content});return {status:200,headers,body:'{"ok":true}'};}
+   const file=backupFiles.get(path);if(!file)return {status:404,headers,body:'{"message":"Not Found"}'};
+   if(requestHeaders.accept==='application/vnd.github.raw+json')return {status:200,headers:{...headers,'Content-Type':'application/octet-stream'},base64:file.content};
+   return {status:200,headers,body:JSON.stringify({...file,encoding:'base64'})};
   };
-  await context.route('https://api.github.com/**',routeBackup);
+  const installPageFixture=()=>{
+   const nativeFetch=window.fetch.bind(window);
+   window.fetch=async(input,options={})=>{
+    const url=typeof input==='string'?input:input.url;
+    if(!url.startsWith('https://api.github.com/'))return nativeFetch(input,options);
+    const result=await window.__githubFixture({url,method:options.method||'GET',body:options.body,headers:Object.fromEntries(new Headers(options.headers).entries())});
+    const body=result.base64?Uint8Array.from(atob(result.base64),c=>c.charCodeAt(0)):result.body;
+    return new Response(result.status===204?null:body,{status:result.status,headers:result.headers});
+   };
+  };
+  const attachBackup=async(target,currentPage)=>{
+   if(name==='webkit'){
+    // WebKit routing can bypass interception for requests observed by a service worker.
+    // Mock only GitHub's API in the page; the app and offline cache still use real fetch.
+    await target.exposeFunction('__githubFixture',mockRequest);
+    await target.addInitScript(installPageFixture);
+    if(currentPage)await currentPage.evaluate(installPageFixture);
+   }else await target.route('https://api.github.com/**',async route=>{
+    const req=route.request(),result=mockRequest({url:req.url(),method:req.method(),body:req.postData(),headers:req.headers()});
+    await route.fulfill({status:result.status,headers:result.headers,body:result.base64?Buffer.from(result.base64,'base64'):result.body});
+   });
+  };
+  await attachBackup(context,page);
   await page.locator('[data-view="more"]').click();await page.locator('[data-action="login"]').click();
   await page.locator('[name="repository"]').fill('Fred/PrivateBackup');await page.locator('[name="token"]').fill('test-key');
   await page.getByRole('button',{name:'Connect',exact:true}).click();await page.locator('#modal').waitFor({state:'hidden'});
   await page.getByRole('button',{name:'Backed up',exact:true}).waitFor();
   assert.ok(backupFiles.has('backup/state.json'));assert.ok([...backupFiles.keys()].some(k=>k.startsWith('photos/')));
   const restored=await browser.newContext({viewport:{width:390,height:844},isMobile:true,hasTouch:true});
-  await restored.route('https://api.github.com/**',routeBackup);
+  await attachBackup(restored);
   const fresh=await restored.newPage();fresh.setDefaultTimeout(15000);
   await fresh.goto('http://127.0.0.1:4173',{waitUntil:'domcontentloaded'});
   await fresh.getByRole('button',{name:'Connect backup',exact:true}).click();
