@@ -1,0 +1,29 @@
+import test from 'node:test';import assert from 'node:assert/strict';
+import {GoogleCalendar,requestPayload,sharedPayload,responseStatus} from '../public/google-calendar.js';
+import {emptyState} from '../public/domain.js';
+function fixture(){const state=emptyState();state.jobs.j={id:'j',title:'Driveway',address:'1 Work Rd',notes:'PRIVATE',status:'planned'};state.contractors.c={id:'c',name:'Pat',email:'pat@example.com',rate:500};state.events.e={id:'e',jobId:'j',type:'prep',start:'2099-12-02T07:00',end:'2099-12-02T15:00',contractorIds:['c']};return state;}
+function calendar(){const remote=new Map(),calls=[];const client=new GoogleCalendar(()=>'',async(url,options)=>{calls.push({url,...options});const u=new URL(url),id=u.pathname.split('/events/')[1];
+ if(options.method==='POST'){const data=JSON.parse(options.body);remote.set(data.id,{...data,htmlLink:'https://calendar.google.com/event'});return Response.json(remote.get(data.id));}
+ if(options.method==='PATCH'){const data=JSON.parse(options.body);remote.set(id,{...remote.get(id),...data,id});return Response.json(remote.get(id));}
+ if(options.method==='DELETE'){remote.delete(id);return new Response(null,{status:204});}
+ return remote.has(id)?Response.json(remote.get(id)):Response.json({error:{message:'Not found'}},{status:404});
+ });client.token='calendar-token';client.expires=Date.now()+3600000;return {client,remote,calls};}
+test('calendar payloads share only selected fields',()=>{const s=fixture(),p={id:'f',email:'wife@example.com',displayName:'Sam',titleTemplate:'{person} - Work',shareLocation:true,shareCrew:false,shareNotes:false},out=sharedPayload(s.events.e,s.jobs.j,p,s.contractors);
+ assert.equal(out.summary,'Sam - Work');assert.equal(out.location,'1 Work Rd');assert.ok(!JSON.stringify(out).includes('PRIVATE'));assert.ok(!JSON.stringify(out).includes('500'));assert.ok(!JSON.stringify(out).includes('Pat'));
+});
+test('Google sends contractor invitations and accepted responses become confirmed',async()=>{
+ const {client,remote,calls}=calendar(),s=fixture();const result=await client.invite({id:'i',eventId:'e',contractorId:'c'},s);s.invitations.i=result.invitation;
+ assert.ok(calls.some(c=>c.method==='POST'&&c.url.endsWith('sendUpdates=all')));
+ remote.get(result.invitation.googleId).attendees[0].responseStatus='accepted';
+ const updates=await client.synchronize(s);assert.equal(updates[0].record.status,'confirmed');
+});
+test('rescheduling sends an updated invite and requires a new response',async()=>{
+ const {client,calls}=calendar(),s=fixture();const created=await client.invite({id:'i',eventId:'e',contractorId:'c'},s);s.invitations.i={...created.invitation,status:'confirmed'};s.events.e.start='2099-12-03T07:00';s.events.e.end='2099-12-03T15:00';
+ const changes=await client.synchronize(s);assert.equal(changes[0].record.start,s.events.e.start);assert.equal(changes[0].record.status,'pending');assert.ok(calls.some(c=>c.method==='PATCH'&&c.url.includes('sendUpdates=all')));
+});
+test('shared calendar updates are idempotent and removed sharing cancels entries',async()=>{
+ const {client,calls}=calendar(),s=fixture();s.feeds.f={id:'f',email:'wife@example.com',displayName:'Sam',titleTemplate:'Sam - Work',eventTypes:['prep'],jobIds:[],remote:{}};
+ const changes=await client.synchronize(s);s.feeds.f=changes[0].record;const count=calls.filter(c=>c.method==='POST').length;
+ assert.equal((await client.synchronize(s)).length,0);assert.equal(calls.filter(c=>c.method==='POST').length,count);
+ s.feeds.f.deleted=true;const removed=await client.synchronize(s);assert.deepEqual(removed[0].record.remote,{});assert.ok(calls.some(c=>c.method==='DELETE'));
+});

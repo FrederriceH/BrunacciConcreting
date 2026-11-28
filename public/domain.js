@@ -1,0 +1,92 @@
+export const KINDS = ['jobs','contractors','events','expenses','files','settings','invitations','feeds'];
+export const DEFAULT_SETTINGS = {id:'main',displayName:'Sam',timezone:'Australia/Sydney',titleTemplate:'{person} - Work',shareLocation:true,shareCrew:false,shareNotes:false,eventTypes:['prep','pour'],jobIds:[]};
+export function emptyState(){return Object.fromEntries(KINDS.map(k=>[k,{}]));}
+export function live(state,kind){return Object.values(state[kind]||{}).filter(r=>!r.deleted);}
+export function estimateVolume(area,depth,waste=10){
+  const a=Number(area),d=Number(depth),w=Number(waste);
+  if(!Number.isFinite(a+d+w)||a<0||d<0||w<0)throw Error('Use positive dimensions.');
+  return Math.round(a*d/1000*(1+w/100)*1000)/1000;
+}
+export function localUTC(value,zone='Australia/Sydney'){
+  if(!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(value||''))throw Error('Choose a valid date and time.');
+  const [y,m,d,h,mi]=value.match(/\d+/g).map(Number), target=Date.UTC(y,m-1,d,h,mi);
+  const check=new Date(target);if(check.getUTCFullYear()!==y||check.getUTCMonth()!==m-1||check.getUTCDate()!==d||h>23||mi>59)throw Error('Choose a valid date and time.');
+  const fmt=new Intl.DateTimeFormat('en-GB',{timeZone:zone,year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hourCycle:'h23'});
+  let guess=target;
+  for(let i=0;i<4;i++){
+    const p=Object.fromEntries(fmt.formatToParts(new Date(guess)).filter(x=>x.type!=='literal').map(x=>[x.type,Number(x.value)]));
+    const diff=target-Date.UTC(p.year,p.month-1,p.day,p.hour,p.minute);
+    if(!diff)return new Date(guess).toISOString();
+    guess+=diff;
+  }
+  throw Error('That local time does not exist because of daylight saving.');
+}
+export function validate(kind,record){
+  if(!KINDS.includes(kind)||!record||typeof record!=='object'||Array.isArray(record))throw Error('Invalid record.');
+  if(['__proto__','constructor','prototype'].includes(record.id)||!/^[a-zA-Z0-9_-]{1,100}$/.test(record.id||''))throw Error('Invalid record ID.');
+  if(JSON.stringify(record).length>100000)throw Error('Record is too large.');
+  if(kind==='jobs'&&!String(record.title||'').trim())throw Error('Give the job a name.');
+  if(kind==='contractors'){
+    if(!String(record.name||'').trim())throw Error('Enter a contractor name.');
+    if(record.email&&!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(record.email))throw Error('Check the email address.');
+  }
+  if(kind==='events'){
+    if(!record.jobId)throw Error('Select a job.');
+    const s=localUTC(record.start),e=localUTC(record.end);
+    if(e<=s)throw Error('End time must be after start time.');
+    if(!['prep','pour','other'].includes(record.type))throw Error('Choose an event type.');
+    if(!Array.isArray(record.contractorIds))throw Error('Invalid crew.');
+  }
+  for(const field of ['area','depth','volume','bookedVolume','amount','rate','waste']){
+    if(record[field]!==undefined&&record[field]!==''&&(!Number.isFinite(Number(record[field]))||Number(record[field])<0))throw Error('Amounts and dimensions must be positive.');
+  }
+  return record;
+}
+export function changedSchedule(a,b){return !a||!b||a.start!==b.start||a.end!==b.end||a.jobId!==b.jobId||a.deleted!==b.deleted||a.type!==b.type;}
+export function invitationStatus(invite,event,job){
+  if(!event||event.deleted||!job||job.deleted||job.status==='cancelled')return 'cancelled';
+  if(!(event.contractorIds||[]).includes(invite.contractorId))return 'cancelled';
+  if((invite.type&&invite.type!==event.type)||invite.start!==event.start||invite.end!==event.end||invite.jobId!==event.jobId||invite.address!==(job.address||''))return 'needs-reconfirmation';
+  return invite.status;
+}
+export function icsEscape(value){return String(value??'').replace(/\\/g,'\\\\').replace(/\r?\n/g,'\\n').replace(/;/g,'\\;').replace(/,/g,'\\,').replace(/\r/g,'');}
+export function foldLine(value){
+  const encoder=new TextEncoder();let parts=[],part='',bytes=0;
+  for(const char of value){const n=encoder.encode(char).length;if(bytes+n>75){parts.push(part);part=' ';bytes=1;}part+=char;bytes+=n;}
+  parts.push(part);return parts.join('\r\n');
+}
+const stamp=value=>value.replace(/[-:]/g,'').replace(/\.\d{3}Z$/,'Z');
+export function calendarICS(state,options={},onlyEvent=null,method='PUBLISH'){
+  const cfg={...DEFAULT_SETTINGS,...options},jobs=state.jobs||{},people=state.contractors||{};
+  const lines=['BEGIN:VCALENDAR','VERSION:2.0','PRODID:-//Brunacci Concreting//Work Calendar//EN','CALSCALE:GREGORIAN','METHOD:'+method,'X-WR-CALNAME:Brunacci Work','REFRESH-INTERVAL;VALUE=DURATION:PT1H','X-PUBLISHED-TTL:PT1H'];
+  for(const event of Object.values(state.events||{})){
+    if(onlyEvent&&event.id!==onlyEvent)continue;
+    if(!onlyEvent&&!(cfg.eventTypes||[]).includes(event.type))continue;
+    if((cfg.jobIds||[]).length&&!cfg.jobIds.includes(event.jobId))continue;
+    const job=jobs[event.jobId];if(!job)continue;
+    const cancelled=event.deleted||job.deleted||job.status==='cancelled';
+    const crew=(event.contractorIds||[]).map(id=>people[id]?.name).filter(Boolean).join(', ');
+    const title=String(cfg.titleTemplate||'{person} - Work').replace(/\{(person|job|type)\}/g,(_,k)=>({person:cfg.displayName,job:job.title,type:event.type==='prep'?'Prep':event.type==='pour'?'Pour':'Work'}[k]));
+    lines.push('BEGIN:VEVENT','UID:'+event.id+'@brunacci.app','DTSTAMP:'+stamp([event.updatedAt,job.updatedAt].filter(Boolean).sort().pop()||'2026-01-01T00:00:00.000Z'),'SEQUENCE:'+((event.version||0)+(job.version||0)),'DTSTART:'+stamp(localUTC(event.start)),'DTEND:'+stamp(localUTC(event.end)),'SUMMARY:'+icsEscape(title),'STATUS:'+(cancelled?'CANCELLED':'CONFIRMED'));
+    if(cfg.shareLocation)lines.push('LOCATION:'+icsEscape(job.address));
+    const details=[];if(cfg.shareCrew&&crew)details.push('Crew: '+crew);if(cfg.shareNotes&&job.notes)details.push(job.notes);
+    if(details.length)lines.push('DESCRIPTION:'+icsEscape(details.join('\n')));
+    lines.push('END:VEVENT');
+  }
+  lines.push('END:VCALENDAR');return lines.map(foldLine).join('\r\n')+'\r\n';
+}
+export function queueChange(pending,kind,record,previous){
+  const key=kind+':'+record.id,old=pending[key];
+  return {...pending,[key]:{kind,id:record.id,baseVersion:old?old.baseVersion:(previous?.version||0),opId:crypto.randomUUID(),record:structuredClone(record)}};
+}
+export function integrateSync(local,pending,snapshot,result){
+  const state=structuredClone(result.state),next=structuredClone(pending);
+  for(const ack of result.accepted||[]){
+    const key=ack.kind+':'+ack.id;
+    if(!next[key])continue;
+    if(JSON.stringify(next[key].record)===JSON.stringify(snapshot[key]?.record))delete next[key];
+    else next[key].baseVersion=ack.version;
+  }
+  for(const item of Object.values(next)){state[item.kind]||={};state[item.kind][item.id]=item.record;}
+  return {state,pending:next,conflicts:result.conflicts||[]};
+}
