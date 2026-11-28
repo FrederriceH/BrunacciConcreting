@@ -11,10 +11,12 @@ try{
  for(const [name,engine] of [['chromium',chromium],['webkit',webkit]]){
   const browser=await engine.launch(),context=await browser.newContext({viewport:{width:390,height:844},isMobile:true,hasTouch:true}),page=await context.newPage(),errors=[];
   page.on('pageerror',error=>errors.push(error.message));
+  page.on('console',message=>{if(message.text().startsWith('APP:'))console.log(name+' '+message.text());});
   page.setDefaultTimeout(15000);page.setDefaultNavigationTimeout(15000);
   try{
   await page.goto('http://127.0.0.1:4173');
   await page.getByRole('button',{name:'Use on this phone'}).click();
+  await page.evaluate(()=>new MutationObserver(()=>console.log('APP: '+document.querySelector('#toast').textContent)).observe(document.querySelector('#toast'),{subtree:true,childList:true}));
   await page.locator('[data-view="crew"]').click();
   await page.locator('[data-action="new-contractor"]').first().click();
   await page.locator('[name="name"]').fill('Pat Worker');

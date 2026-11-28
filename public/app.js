@@ -171,22 +171,22 @@ async function loadThumbnails(){
  }
 }
 async function chooseFiles(category){
- const input=document.createElement('input');input.type='file';input.accept=category==='photo'?'image/*':'image/*,application/pdf';input.multiple=true;
+ const input=document.createElement('input');input.type='file';input.accept=category==='photo'?'image/*':'image/*,application/pdf';input.multiple=true;input.hidden=true;document.body.append(input);input.addEventListener('cancel',()=>input.remove());
  input.onchange=async()=>{
   try{
    for(const original of input.files){
     let blob=original;
-    if(original.type.startsWith('image/')&&!original.type.includes('heic')){
-     try{const img=await createImageBitmap(original),scale=Math.min(1,2000/Math.max(img.width,img.height)),canvas=document.createElement('canvas');canvas.width=Math.round(img.width*scale);canvas.height=Math.round(img.height*scale);canvas.getContext('2d').drawImage(img,0,0,canvas.width,canvas.height);const compressed=await new Promise(resolve=>canvas.toBlob(resolve,'image/jpeg',.86));img.close();if(compressed&&compressed.size<original.size)blob=compressed;}catch{}
+    if(original.size>1048576&&original.type.startsWith('image/')&&!original.type.includes('heic')){
+     try{const img=await Promise.race([createImageBitmap(original),new Promise((_,reject)=>setTimeout(()=>reject(Error('Photo conversion timed out')),5000))]),scale=Math.min(1,2000/Math.max(img.width,img.height)),canvas=document.createElement('canvas');canvas.width=Math.round(img.width*scale);canvas.height=Math.round(img.height*scale);canvas.getContext('2d').drawImage(img,0,0,canvas.width,canvas.height);const compressed=await Promise.race([new Promise(resolve=>canvas.toBlob(resolve,'image/jpeg',.86)),new Promise(resolve=>setTimeout(()=>resolve(null),5000))]);img.close();if(compressed&&compressed.size<original.size)blob=compressed;}catch{}
     }
     if(blob.size>8388608)throw Error(original.name+': maximum 8 MB per file.');
     const type=blob.type||original.type;if(!['image/jpeg','image/png','image/webp','image/heic','application/pdf'].includes(type))throw Error('Use JPEG, PNG, WebP, HEIC or PDF.');
-    const id=uid();await write('blobs',id,blob);
+    const id=uid();await write('blobs',id,new Blob([await blob.arrayBuffer()],{type}));
     const record={id,jobId,name:original.name,type,category,size:blob.size,createdAt:new Date().toISOString(),updatedAt:new Date().toISOString(),version:0};
     await updateBox(b=>{b.state.files[id]=record;b.pending=queueChange(b.pending,'files',record,null);b.uploads[id]=true;});
    }
    render();toast('Saved on this phone.');void sync();
-  }catch(error){toast(error.message);}
+  }catch(error){toast(error.message);}finally{input.remove();}
  };input.click();
 }
 async function requests(id){
@@ -249,7 +249,7 @@ async function exportBackup(){
  download('Brunacci-backup-'+today()+'.json',JSON.stringify({format:'brunacci-v1',exportedAt:new Date().toISOString(),state:box.state,blobs}), 'application/json');toast('Backup exported.');
 }
 async function importBackup(){
- const input=document.createElement('input');input.type='file';input.accept='.json,application/json';input.onchange=async()=>{
+ const input=document.createElement('input');input.type='file';input.accept='.json,application/json';input.hidden=true;document.body.append(input);input.addEventListener('cancel',()=>input.remove());input.onchange=async()=>{
   try{
    if(!input.files[0])return;if(input.files[0].size>268435456)throw Error('Backup is larger than 256 MB.');
    const data=JSON.parse(await input.files[0].text());if(data.format!=='brunacci-v1'||!data.state)throw Error('Choose a Brunacci backup.');
