@@ -12,18 +12,22 @@ async function eventID(text){return 'b'+Array.from(new Uint8Array(await crypto.s
 export class GoogleCalendar{
  constructor(clientId,fetcher=(...args)=>fetch(...args)){this.clientId=clientId;this.fetcher=fetcher;this.token='';this.expires=0;}
  get connected(){return !!this.token&&Date.now()<this.expires;}
+ get remembered(){try{return !!localStorage.getItem('brunacci-calendar-connected');}catch{return false;}}
+ restore(){try{const s=JSON.parse(sessionStorage.getItem('brunacci-calendar-session')||'null');if(s?.client===this.clientId()&&s.expires>Date.now()){this.token=s.token;this.expires=s.expires;}}catch{}}
+ remember(){try{sessionStorage.setItem('brunacci-calendar-session',JSON.stringify({client:this.clientId(),token:this.token,expires:this.expires}));localStorage.setItem('brunacci-calendar-connected','1');}catch{}}
+ forget(){this.token='';this.expires=0;try{sessionStorage.removeItem('brunacci-calendar-session');localStorage.removeItem('brunacci-calendar-connected');}catch{}}
  connect(){
   if(!this.clientId())return Promise.reject(Error('Set a Google Calendar client ID under Calendar options first.'));
   if(!window.google?.accounts?.oauth2)return Promise.reject(Error('Calendar sign-in is loading. Try again.'));
   return new Promise((resolve,reject)=>{
-   const client=window.google.accounts.oauth2.initTokenClient({client_id:this.clientId(),scope:'https://www.googleapis.com/auth/calendar.events',callback:response=>{if(response.error){reject(Error(response.error));return;}this.token=response.access_token;this.expires=Date.now()+(Number(response.expires_in)||3600)*1000-60000;resolve();},error_callback:()=>reject(Error('Calendar sign-in was cancelled.'))});
+   const client=window.google.accounts.oauth2.initTokenClient({client_id:this.clientId(),scope:'https://www.googleapis.com/auth/calendar.events',callback:response=>{if(response.error){reject(Error(response.error));return;}this.token=response.access_token;this.expires=Date.now()+(Number(response.expires_in)||3600)*1000-60000;this.remember();resolve();},error_callback:()=>reject(Error('Calendar sign-in was cancelled.'))});
    client.requestAccessToken({prompt:''});
   });
  }
  async call(path,options={}){
   if(!this.connected)throw Error('Connect Google Calendar first.');
   const response=await this.fetcher('https://www.googleapis.com/calendar/v3/calendars/primary/events'+path,{...options,signal:AbortSignal.timeout(30000),headers:{Authorization:'Bearer '+this.token,'Content-Type':'application/json'}});
-  if(response.status===401){this.token='';throw Error('Reconnect Google Calendar.');}
+  if(response.status===401){this.token='';try{sessionStorage.removeItem('brunacci-calendar-session');}catch{}throw Error('Reconnect Google Calendar.');}
   if(!response.ok){let error;try{error=(await response.json()).error?.message;}catch{}throw Object.assign(Error(error||'Calendar could not update.'),{status:response.status});}
   return response.status===204?{}:response.json();
  }
@@ -41,25 +45,35 @@ export class GoogleCalendar{
   const previous=Object.values(state.invitations||{}).filter(i=>i.eventId===event.id&&i.contractorId===person.id).sort((a,b)=>(b.createdAt||'').localeCompare(a.createdAt||''))[0];
   const remoteId=previous?.googleId||await eventID('request:'+event.id+':'+person.id);
   const result=await this.put(remoteId,requestPayload(event,job,person,data.id));
-  return {invitation:{id:previous?.id||data.id,eventId:event.id,contractorId:person.id,jobId:job.id,address:job.address||'',start:event.start,end:event.end,type:event.type,status:responseStatus(result.attendees?.find(a=>a.email?.toLowerCase()===person.email.toLowerCase())?.responseStatus),createdAt:new Date().toISOString(),googleId:result.id,delivery:'sent'},link:result.htmlLink||''};
+  return {invitation:{id:previous?.id||data.id,eventId:event.id,contractorId:person.id,jobId:job.id,address:job.address||'',start:event.start,end:event.end,type:event.type,status:responseStatus(result.attendees?.find(a=>a.email?.toLowerCase()===person.email.toLowerCase())?.responseStatus),createdAt:new Date().toISOString(),personEmail:person.email,jobTitle:job.title,googleId:result.id,delivery:'sent'},link:result.htmlLink||''};
  }
  async synchronize(state){
-  const changes=[];
+  const changes=[];this.warning='';
   for(const inv of Object.values(state.invitations||{})){
    const event=state.events[inv.eventId],job=state.jobs[event?.jobId],person=state.contractors[inv.contractorId];
    if(!inv.googleId)continue;
-   const effective=invitationStatus(inv,event,job);
+   const effective=(!person||person.deleted||!person.email)?'cancelled':invitationStatus(inv,event,job);
    if(effective==='cancelled'){
-    if(inv.status!=='cancelled'){await this.remove(inv.googleId);changes.push({kind:'invitations',record:{...inv,status:'cancelled'}});}
+    if(inv.status!=='cancelled'){await this.remove(inv.googleId);changes.push({kind:'invitations',record:{...inv,status:'cancelled',assignmentRemoved:true}});}
     continue;
    }
-   if(effective==='needs-reconfirmation'){
+   if(inv.status!=='cancelled'&&(effective==='needs-reconfirmation'||(inv.personEmail&&inv.personEmail!==person.email)||(inv.jobTitle&&inv.jobTitle!==job.title))){
     const updated=await this.invite({id:inv.id,eventId:inv.eventId,contractorId:inv.contractorId},state);
     changes.push({kind:'invitations',record:updated.invitation});continue;
    }
+   if(inv.status==='cancelled')continue;
    let remote;try{remote=await this.call('/'+inv.googleId);}catch(e){if(e.status===404||e.status===410){if(inv.status!=='cancelled')changes.push({kind:'invitations',record:{...inv,status:'cancelled'}});continue;}throw e;}
    const status=remote.status==='cancelled'?'cancelled':responseStatus(remote.attendees?.find(a=>a.email?.toLowerCase()===person?.email?.toLowerCase())?.responseStatus);
    if(status!==inv.status)changes.push({kind:'invitations',record:{...inv,status}});
+  }
+  const known=new Map(Object.values(state.invitations||{}).map(i=>[i.eventId+':'+i.contractorId,i]));
+  for(const event of Object.values(state.events||{})){
+   const job=state.jobs[event.jobId];if(event.deleted||!job||job.deleted||job.status==='cancelled'||localUTC(event.end)<new Date().toISOString())continue;
+   for(const id of new Set(event.contractorIds||[])){
+    const person=state.contractors[id],key=event.id+':'+id,old=known.get(key);if(!person||person.deleted||old&&!old.assignmentRemoved)continue;
+    if(!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(person.email||'')){this.warning='Some assigned contractors need email addresses before invitations can be sent.';continue;}
+    try{const result=await this.invite({id:old?.id||await eventID(key),eventId:event.id,contractorId:id},state);changes.push({kind:'invitations',record:result.invitation});}catch(error){if(!this.connected)throw error;this.warning='Some invitations could not be sent: '+error.message;}
+   }
   }
   for(const profile of Object.values(state.feeds||{})){
    if(profile.shareToken)continue;

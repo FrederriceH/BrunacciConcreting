@@ -167,7 +167,7 @@ function makeMap(){
 }
 function morePage(){
  const setting=getSettings();
- return header('More','')+'<div class="card"><div class="settings-row"><div><h2>Backup</h2><small>'+esc(box.lastSync?'Saved '+new Date(box.lastSync).toLocaleString('en-AU'):'On this phone')+'</small></div><button data-action="'+(box.github?'sync':'login')+'">'+(box.github?'Sync now':'Connect backup')+'</button></div>'+(syncError?'<p class="field-error">'+esc(syncError)+'</p>':'')+'</div><div class="card"><h2>Calendar sharing</h2><p class="muted">'+esc(setting.titleTemplate.replace('{person}',setting.displayName))+'</p><div class="actions"><button data-action="feeds">Share calendar</button><button class="secondary" data-action="calendar-settings">Options</button></div>'+(calendarError?'<p class="field-error">'+esc(calendarError)+'</p>':'')+'</div><div class="card"><button class="secondary full" data-view="map">Job map</button><details style="margin-top:20px"><summary>Other options</summary><div class="actions"><button class="ghost" data-action="export">Export backup</button><button class="ghost" data-action="import">Import backup</button><button class="ghost" data-action="export-calendar">Download calendar</button><button class="ghost" data-action="storage">Phone storage</button><button class="ghost" data-action="install">Add to Home Screen</button>'+(getSettings().googleClientId||publicConfig.googleClientId?'<button class="ghost" data-action="connect-calendar">Google work invites</button>':'')+(box.github?'<button class="ghost" data-action="login">Change backup key</button><button class="danger" data-action="logout">Sign out</button>':'')+'</div></details></div>';
+ return header('More','')+'<div class="card"><div class="settings-row"><div><h2>Backup</h2><small>'+esc(box.lastSync?'Saved '+new Date(box.lastSync).toLocaleString('en-AU'):'On this phone')+'</small></div><button data-action="'+(box.github?'sync':'login')+'">'+(box.github?'Sync now':'Connect backup')+'</button></div>'+(syncError?'<p class="field-error">'+esc(syncError)+'</p>':'')+'</div><div class="card"><h2>Google Calendar</h2><p class="muted">'+(googleCalendar?.connected?'Connected · invitations enabled':googleCalendar?.remembered?'Reconnect to send pending invitations':'Connect Google to send contractor invitations')+'</p><div class="actions"><button data-action="connect-calendar">'+(googleCalendar?.connected?'Reconnect Google':'Sign in with Google')+'</button></div><h2 style="margin-top:16px">Calendar sharing</h2><p class="muted">'+esc(setting.titleTemplate.replace('{person}',setting.displayName))+'</p><div class="actions"><button data-action="feeds">Share calendar</button><button class="secondary" data-action="calendar-settings">Options</button></div>'+(calendarError?'<p class="field-error">'+esc(calendarError)+'</p>':'')+'</div><div class="card"><button class="secondary full" data-view="map">Job map</button><details style="margin-top:20px"><summary>Other options</summary><div class="actions"><button class="ghost" data-action="export">Export backup</button><button class="ghost" data-action="import">Import backup</button><button class="ghost" data-action="export-calendar">Download calendar</button><button class="ghost" data-action="storage">Phone storage</button><button class="ghost" data-action="install">Add to Home Screen</button>'+(getSettings().googleClientId||publicConfig.googleClientId?'<button class="ghost" data-action="connect-calendar">Google work invites</button>':'')+(box.github?'<button class="ghost" data-action="login">Change backup key</button><button class="danger" data-action="logout">Sign out</button>':'')+'</div></details></div>';
 }
 function jobForm(id){
  const j=box.state.jobs[id]||{id:uid(),title:'',status:'planned',waste:10};
@@ -217,7 +217,8 @@ async function sync(){
     await updateBox(b=>{delete b.outbox[request.id];b.links[request.id]=result.link;const record=result.invitation;b.pending=queueChange(b.pending,'invitations',record,b.state.invitations[record.id]);b.state.invitations[record.id]=record;});
    }
    const updates=await googleCalendar.synchronize(box.state);if(updates.length)await updateBox(b=>{for(const {kind,record} of updates){b.pending=queueChange(b.pending,kind,record,b.state[kind][record.id]);b.state[kind][record.id]=record;}});
-  }
+  calendarError=googleCalendar.warning||'';
+   }else if(googleCalendar?.remembered){calendarError='Google Calendar needs reconnecting. Invitations will send after reconnecting.';}
  }catch(error){calendarError=error.message;}
  finally{syncing=false;render();if(box.github&&!syncError&&!box.conflicts.length&&Object.keys(box.pending).length)setTimeout(sync,500);}
 }
@@ -299,7 +300,7 @@ async function requestWork(eventId,contractorId,email){
 }
 function calendarSettings(){
  const s=getSettings();
- dialog('Calendar options','<form>'+field('Name on calendar','displayName',s.displayName,'text','required')+field('Event title','titleTemplate',s.titleTemplate,'text','required')+'<small>Available: {person}, {job}, {type}</small>'+check('Include location','shareLocation',s.shareLocation)+check('Include crew names','shareCrew',s.shareCrew)+check('Include job notes','shareNotes',s.shareNotes)+'<label>Include days</label>'+['excavate','prep','pour','other'].map(t=>check(t[0].toUpperCase()+t.slice(1),'eventTypes',s.eventTypes.includes(t),t)).join('')+'<details><summary>Limit to selected jobs</summary>'+live(box.state,'jobs').map(j=>check(j.title,'jobIds',(s.jobIds||[]).includes(j.id),j.id)).join('')+'<small>None selected means all jobs.</small></details><details><summary>Calendar connection</summary>'+field('Google client ID','googleClientId',s.googleClientId||publicConfig.googleClientId||'')+'</details>'+formEnd('Save'));
+ dialog('Calendar options','<form>'+field('Name on calendar','displayName',s.displayName,'text','required')+field('Event title','titleTemplate',s.titleTemplate,'text','required')+'<small>Available: {person}, {job}, {type}</small>'+check('Include location','shareLocation',s.shareLocation)+check('Include crew names','shareCrew',s.shareCrew)+check('Include job notes','shareNotes',s.shareNotes)+'<label>Include days</label>'+['excavate','prep','pour','other'].map(t=>check(t[0].toUpperCase()+t.slice(1),'eventTypes',s.eventTypes.includes(t),t)).join('')+'<details><summary>Limit to selected jobs</summary>'+live(box.state,'jobs').map(j=>check(j.title,'jobIds',(s.jobIds||[]).includes(j.id),j.id)).join('')+'<small>None selected means all jobs.</small></details><details><summary>Advanced administrator setup</summary>'+field('Google client ID','googleClientId',s.googleClientId||publicConfig.googleClientId||'')+'</details>'+formEnd('Save'));
  onForm(data=>save('settings',{...s,googleClientId:data.get('googleClientId')||s.googleClientId||'',displayName:data.get('displayName'),titleTemplate:data.get('titleTemplate'),shareLocation:data.has('shareLocation'),shareCrew:data.has('shareCrew'),shareNotes:data.has('shareNotes'),eventTypes:data.getAll('eventTypes'),jobIds:data.getAll('jobIds')}));
 }
 async function feeds(){
@@ -411,7 +412,7 @@ async function action(name,el){
  }
  if(name==='requests')return requests(id);
  if(name==='request-email'||name==='request-link')return requestWork(el.dataset.event,el.dataset.person,name==='request-email');
- if(name==='connect-calendar'){if(!(getSettings().googleClientId||publicConfig.googleClientId)){calendarSettings();return;}await googleCalendar.connect();calendarError='';modal.close();await sync();toast('Calendar connected.');return;}
+ if(name==='connect-calendar'){if(!(getSettings().googleClientId||publicConfig.googleClientId)){dialog('Google Calendar setup','<p>Google Calendar needs a one-time app configuration by the administrator. After that, use Sign in with Google here.</p><button class="secondary" data-action="calendar-settings">Advanced setup</button>');return;}await googleCalendar.connect();calendarError='';modal.close();await sync();toast('Calendar connected.');return;}
  if(name==='calendar-settings')return calendarSettings();
  if(name==='feeds')return feeds();
  if(name==='create-feed')return createFeed();
@@ -435,7 +436,7 @@ async function action(name,el){
   if(!navigator.onLine)throw Error('Go online before signing out.');
   if(countPending())throw Error('Sync or export your pending work before signing out.');
   if(!confirm('Sign out and remove the saved copies on this phone?'))return;
-  await api('logout',{method:'POST'});
+  googleCalendar?.forget();await api('logout',{method:'POST'});
   await new Promise((resolve,reject)=>{const tx=db.transaction(['kv','blobs'],'readwrite');tx.objectStore('kv').clear();tx.objectStore('blobs').clear();tx.oncomplete=resolve;tx.onerror=reject;});
   for(const u of photoURLs.values())URL.revokeObjectURL(u);
   location.reload();return;
@@ -468,10 +469,10 @@ setInterval(()=>{if(!document.hidden)void sync();},60000);
 async function start(){
  db=await openDB();box=await read('kv','box')||{state:emptyState(),pending:{},uploads:{},outbox:{},links:{},conflicts:[],email:'',usingLocal:false,lastSync:null};
  retireOldConnection(box);
- googleCalendar=new GoogleCalendar(()=>getSettings().googleClientId||publicConfig.googleClientId);
+ googleCalendar=new GoogleCalendar(()=>publicConfig.googleClientId||getSettings().googleClientId);
  await write('kv','box',box);render();
  try{const r=await fetch('./config.json',{cache:'no-store',signal:AbortSignal.timeout(3000)});const c=await r.json();publicConfig=c;await updateBox(b=>{b.publicConfig=c;});}catch{publicConfig=box.publicConfig||{};}
- await checkServer();
+ googleCalendar.restore();await checkServer();
  if(server.configured&&!box.email){try{const me=await api('me');await updateBox(b=>{b.email=me.email;b.usingLocal=true;});}catch{}}
  render();void sync();void resolveAddresses();
  if(!box.github&&!box.backupPrompted){await updateBox(b=>b.backupPrompted=true);loginForm();}

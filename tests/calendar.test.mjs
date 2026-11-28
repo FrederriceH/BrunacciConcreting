@@ -22,8 +22,10 @@ test('rescheduling sends an updated invite and requires a new response',async()=
  const changes=await client.synchronize(s);assert.equal(changes[0].record.start,s.events.e.start);assert.equal(changes[0].record.status,'pending');assert.ok(calls.some(c=>c.method==='PATCH'&&c.url.includes('sendUpdates=all')));
 });
 test('shared calendar updates are idempotent and removed sharing cancels entries',async()=>{
- const {client,calls}=calendar(),s=fixture();s.feeds.f={id:'f',email:'wife@example.com',displayName:'Sam',titleTemplate:'Sam - Work',eventTypes:['prep'],jobIds:[],remote:{}};
+ const {client,calls}=calendar(),s=fixture();s.events.e.contractorIds=[];s.feeds.f={id:'f',email:'wife@example.com',displayName:'Sam',titleTemplate:'Sam - Work',eventTypes:['prep'],jobIds:[],remote:{}};
  const changes=await client.synchronize(s);s.feeds.f=changes[0].record;const count=calls.filter(c=>c.method==='POST').length;
  assert.equal((await client.synchronize(s)).length,0);assert.equal(calls.filter(c=>c.method==='POST').length,count);
  s.feeds.f.deleted=true;const removed=await client.synchronize(s);assert.deepEqual(removed[0].record.remote,{});assert.ok(calls.some(c=>c.method==='DELETE'));
 });
+
+test('assigned crew are automatically invited once and removal cancels the invitation',async()=>{const {client,calls}=calendar(),s=fixture();let changes=await client.synchronize(s);assert.equal(changes.length,1);const inv=changes[0].record;s.invitations[inv.id]=inv;assert.equal((await client.synchronize(s)).length,0);assert.equal(calls.filter(c=>c.method==='POST').length,1);s.events.e.contractorIds=[];changes=await client.synchronize(s);assert.equal(changes[0].record.status,'cancelled');assert.ok(calls.some(c=>c.method==='DELETE'));});
