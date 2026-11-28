@@ -65,7 +65,7 @@ try{
   await context.setOffline(false);
   const backupFiles=new Map();let revision=0;
   const routeBackup=async route=>{
-   const req=route.request(),u=new URL(req.url),path=decodeURIComponent(u.pathname.split('/contents/')[1]||''),headers={'Access-Control-Allow-Origin':'*','Access-Control-Allow-Headers':'Authorization, Accept, Content-Type, X-GitHub-Api-Version','Access-Control-Allow-Methods':'GET, PUT, OPTIONS'};
+   const req=route.request(),u=new URL(req.url()),path=decodeURIComponent(u.pathname.split('/contents/')[1]||''),headers={'Access-Control-Allow-Origin':'*','Access-Control-Allow-Headers':'Authorization, Accept, Content-Type, X-GitHub-Api-Version','Access-Control-Allow-Methods':'GET, PUT, OPTIONS'};
    if(req.method()==='OPTIONS'){await route.fulfill({status:204,headers});return;}
    if(!path){await route.fulfill({headers,contentType:'application/json',body:JSON.stringify({private:true,default_branch:'main',owner:{login:'Fred'},permissions:{push:true}})});return;}
    if(req.method()==='PUT'){const data=req.postDataJSON(),old=backupFiles.get(path);if((old?.sha||undefined)!==(data.sha||undefined)){await route.fulfill({status:409,headers,contentType:'application/json',body:'{"message":"Conflict"}'});return;}backupFiles.set(path,{sha:String(++revision),content:data.content});await route.fulfill({headers,contentType:'application/json',body:'{"ok":true}'});return;}
