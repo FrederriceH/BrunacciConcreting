@@ -23,7 +23,7 @@ let selectingDays=true,selectedDays=new Set(),swipeStart=null,suppressDayClickUn
 let db,box,view='calendar',jobId=null,jobTab='details',selected=today(),month=selected.slice(0,7),filter='',statusFilter='active',galleryFilter='',syncing=false,server={configured:false},syncError='',calendarError='',mapObject,photoURLs=new Map(),serverChecked=false;
 async function openDB(){return new Promise((resolve,reject)=>{const r=indexedDB.open('brunacci-v1',1);r.onupgradeneeded=()=>{r.result.createObjectStore('kv');r.result.createObjectStore('blobs');};r.onsuccess=()=>resolve(r.result);r.onerror=()=>reject(r.error);});}
 async function read(store,key){return new Promise((resolve,reject)=>{const r=db.transaction(store).objectStore(store).get(key);r.onsuccess=()=>{const value=r.result;resolve(store==='blobs'&&value?.bytes?new Blob([value.bytes],{type:value.type}):value);};r.onerror=()=>reject(r.error);});}
-let storageWrites=0;
+let storageWrites=0,fileOperations=0;
 async function write(store,key,value){storageWrites++;try{return await writeStored(store,key,value);}finally{storageWrites--;}}
 async function writeStored(store,key,value){if(store==='blobs'&&value instanceof Blob)value={bytes:await value.arrayBuffer(),type:value.type};return new Promise((resolve,reject)=>{const tx=db.transaction(store,'readwrite');tx.objectStore(store).put(value,key);tx.oncomplete=resolve;tx.onerror=()=>reject(tx.error);tx.onabort=()=>reject(tx.error||Error('Storage is full. Export a backup.'));});}
 async function locked(fn){return navigator.locks?navigator.locks.request('brunacci-data',fn):fn();}
@@ -177,7 +177,8 @@ async function photoZIP(entries){
 }
 
 function galleryPage(){return header('Photos & files','')+'<div class="toolbar"><select id="gallery-filter" aria-label="Select job"><option value="">All jobs</option>'+live(box.state,'jobs').map(j=>'<option value="'+j.id+'" '+(galleryFilter===j.id?'selected':'')+'>'+esc(j.title)+'</option>').join('')+'</select></div>'+photosGrid(visibleFiles());}
-async function exportPhotos(ids){
+async function exportPhotos(ids){fileOperations++;try{return await performPhotoExport(ids);}finally{fileOperations--;}}
+async function performPhotoExport(ids){
  const files=visibleFiles().filter(f=>f.category==='photo'&&ids.includes(f.id));if(!files.length)return;
  if(files.reduce((n,f)=>n+(Number(f.size)||0),0)>100*1024*1024)throw Error('Please export smaller groups (up to 100 MB).');
  toast('Preparing '+files.length+' photos…');
@@ -375,7 +376,8 @@ async function resolveConflict(kind,id,mine){
  });modal.close();await sync();
 }
 function download(name,data,type){const a=document.createElement('a'),u=URL.createObjectURL(new Blob([data],{type}));a.href=u;a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(u),30000);}
-async function exportBackup(){
+async function exportBackup(){fileOperations++;try{return await performBackupExport();}finally{fileOperations--;}}
+async function performBackupExport(){
  toast('Preparing backup…');
  const blobs={};for(const f of live(box.state,'files')){const blob=await read('blobs',f.id);if(blob)blobs[f.id]=await new Promise((resolve,reject)=>{const reader=new FileReader();reader.onload=()=>resolve(reader.result);reader.onerror=reject;reader.readAsDataURL(blob);});}
  download('Brunacci-backup-'+today()+'.json',JSON.stringify({format:'brunacci-v1',exportedAt:new Date().toISOString(),state:box.state,blobs}), 'application/json');toast('Backup exported.');
@@ -395,7 +397,7 @@ async function importBackup(){
     for(const kind of Object.keys(emptyState()))for(const record of Object.values(data.state[kind]||{})){b.pending=queueChange(b.pending,kind,record,b.state[kind][record.id]);b.state[kind][record.id]=record;}
     for(const id of Object.keys(data.blobs||{}))b.uploads[id]=true;
    });render();toast('Backup imported.');void sync();
-  }catch(error){toast(error.message);}
+  }catch(error){toast(error.message);}finally{input.remove();}
  };input.click();
 }
 function setPin(){
@@ -527,6 +529,6 @@ async function start(){
  if(server.configured&&!box.email){try{const me=await api('me');await updateBox(b=>{b.email=me.email;b.usingLocal=true;});}catch{}}
  render();void sync();void resolveAddresses();
  if(!box.github&&!box.backupPrompted){await updateBox(b=>b.backupPrompted=true);loginForm();}
- await manageUpdates({busy:()=>modal.open||syncing||storageWrites>0||monthAnimating||!!document.querySelector('input[type=file]'),onWaiting:()=>{if(modal.open)toast('Update ready · it will apply after you finish.');}});
+ await manageUpdates({busy:()=>modal.open||syncing||storageWrites>0||fileOperations>0||monthAnimating||!!document.querySelector('input[type=file]'),onWaiting:()=>{if(modal.open)toast('Update ready · it will apply after you finish.');}});
 }
 start().catch(error=>{app.innerHTML='<main class="welcome"><h1>Could not open saved data</h1><p>'+esc(error.message)+'</p><p>Check that private browsing is off and this phone has free storage.</p></main>';});
