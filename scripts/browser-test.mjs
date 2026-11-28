@@ -20,7 +20,7 @@ try{
   const reload=async()=>{await page.evaluate(()=>window.__reloadMarker=true);try{await page.reload({waitUntil:'domcontentloaded'});}catch(error){if(name!=='webkit'||!error.message.includes('internal error'))throw error;}await page.locator('.topbar').waitFor();assert.equal(await page.evaluate(()=>window.__reloadMarker),undefined);};
   await page.goto('http://127.0.0.1:4173',{waitUntil:'domcontentloaded'});
   await page.getByRole('heading',{name:'Connect backup',exact:true}).waitFor();
-  await page.locator('[data-action="close"]').click();
+  await page.getByRole('button',{name:'Close',exact:true}).click();
   await page.getByRole('button',{name:'Use on this phone'}).click();
   await page.evaluate(()=>new MutationObserver(()=>console.log('APP: '+document.querySelector('#toast').textContent)).observe(document.querySelector('#toast'),{subtree:true,childList:true}));
   await page.locator('[data-view="crew"]').click();
@@ -136,7 +136,7 @@ try{
   assert.ok([...backupFiles.keys()].some(k=>/^app:public\/calendars\/[a-f0-9]{64}\.ics$/.test(k)));
   const calendarFile=[...backupFiles].find(([k])=>k.startsWith('app:public/calendars/'))[1];
   const ics=Buffer.from(calendarFile.content,'base64').toString();assert.match(ics,/Sam - Work/);assert.doesNotMatch(ics,/Test driveway|Pat Worker|Edited with no reception/);
-  await page.locator('[data-action="close"]').click();
+  await page.getByRole('button',{name:'Close',exact:true}).click();
   assert.equal([...backupFiles.keys()].some(k=>/^app:(backup|photos)\//.test(k)),false,'Business data stays in the backup repository');
   assert.ok(backupFiles.has('backup/state.json'));assert.ok([...backupFiles.keys()].some(k=>k.startsWith('photos/')));
   const restored=await browser.newContext({viewport:{width:390,height:844},isMobile:true,hasTouch:true});
