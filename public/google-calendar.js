@@ -1,10 +1,10 @@
 import {localUTC,invitationStatus} from './domain.js';
 export const responseStatus=value=>({accepted:'confirmed',declined:'declined',tentative:'pending',needsAction:'pending'}[value]||'pending');
 export function requestPayload(event,job,person,id){
- return {summary:'Brunacci · '+(event.type==='pour'?'Pour':event.type==='prep'?'Prep':'Work')+' · '+job.title,location:job.address||'',start:{dateTime:localUTC(event.start),timeZone:'Australia/Sydney'},end:{dateTime:localUTC(event.end),timeZone:'Australia/Sydney'},attendees:[{email:person.email,responseStatus:'needsAction'}],guestsCanModify:false,guestsCanInviteOthers:false,guestsCanSeeOtherGuests:false,extendedProperties:{private:{brunacciKind:'request',brunacciId:id}}};
+ return {summary:'Brunacci · '+(event.type==='excavate'?'Excavate':event.type==='pour'?'Pour':event.type==='prep'?'Prep':'Work')+' · '+job.title,location:job.address||'',start:{dateTime:localUTC(event.start),timeZone:'Australia/Sydney'},end:{dateTime:localUTC(event.end),timeZone:'Australia/Sydney'},attendees:[{email:person.email,responseStatus:'needsAction'}],guestsCanModify:false,guestsCanInviteOthers:false,guestsCanSeeOtherGuests:false,extendedProperties:{private:{brunacciKind:'request',brunacciId:id}}};
 }
 export function sharedPayload(event,job,profile,people){
- const text=String(profile.titleTemplate||'{person} - Work').replace(/\{(person|job|type)\}/g,(_,k)=>({person:profile.displayName||'Sam',job:job.title,type:event.type==='prep'?'Prep':event.type==='pour'?'Pour':'Work'}[k]));
+ const text=String(profile.titleTemplate||'{person} - Work').replace(/\{(person|job|type)\}/g,(_,k)=>({person:profile.displayName||'Sam',job:job.title,type:event.type==='excavate'?'Excavate':event.type==='prep'?'Prep':event.type==='pour'?'Pour':'Work'}[k]));
  const notes=[];if(profile.shareCrew)notes.push('Crew: '+event.contractorIds.map(id=>people[id]?.name).filter(Boolean).join(', '));if(profile.shareNotes&&job.notes)notes.push(job.notes);
  return {summary:text,location:profile.shareLocation?job.address||'':'',description:notes.join('\n'),start:{dateTime:localUTC(event.start),timeZone:'Australia/Sydney'},end:{dateTime:localUTC(event.end),timeZone:'Australia/Sydney'},attendees:[{email:profile.email}],guestsCanModify:false,guestsCanInviteOthers:false,guestsCanSeeOtherGuests:false,extendedProperties:{private:{brunacciKind:'shared',brunacciId:profile.id}}};
 }
@@ -62,6 +62,7 @@ export class GoogleCalendar{
    if(status!==inv.status)changes.push({kind:'invitations',record:{...inv,status}});
   }
   for(const profile of Object.values(state.feeds||{})){
+   if(profile.shareToken)continue;
    const next={...profile,remote:{...(profile.remote||{})}},keep=new Set();let changed=false;
    for(const event of Object.values(state.events||{})){
     const job=state.jobs[event.jobId],valid=!profile.deleted&&!event.deleted&&job&&!job.deleted&&job.status!=='cancelled'&&(profile.eventTypes||[]).includes(event.type)&&(!(profile.jobIds||[]).length||profile.jobIds.includes(job.id));

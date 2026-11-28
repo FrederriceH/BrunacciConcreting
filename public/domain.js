@@ -1,5 +1,5 @@
 export const KINDS = ['jobs','contractors','events','expenses','files','settings','invitations','feeds'];
-export const DEFAULT_SETTINGS = {id:'main',displayName:'Sam',timezone:'Australia/Sydney',titleTemplate:'{person} - Work',shareLocation:true,shareCrew:false,shareNotes:false,eventTypes:['prep','pour'],jobIds:[]};
+export const DEFAULT_SETTINGS = {id:'main',displayName:'Sam',timezone:'Australia/Sydney',titleTemplate:'{person} - Work',shareLocation:true,shareCrew:false,shareNotes:false,eventTypes:['excavate','prep','pour'],jobIds:[]};
 export function emptyState(){return Object.fromEntries(KINDS.map(k=>[k,{}]));}
 export function live(state,kind){return Object.values(state[kind]||{}).filter(r=>!r.deleted);}
 export function estimateVolume(area,depth,waste=10){
@@ -34,7 +34,7 @@ export function validate(kind,record){
     if(!record.jobId)throw Error('Select a job.');
     const s=localUTC(record.start),e=localUTC(record.end);
     if(e<=s)throw Error('End time must be after start time.');
-    if(!['prep','pour','other'].includes(record.type))throw Error('Choose an event type.');
+    if(!['excavate','prep','pour','other'].includes(record.type))throw Error('Choose an event type.');
     if(!Array.isArray(record.contractorIds))throw Error('Invalid crew.');
   }
   for(const field of ['area','depth','volume','bookedVolume','amount','rate','waste']){
@@ -66,7 +66,7 @@ export function calendarICS(state,options={},onlyEvent=null,method='PUBLISH'){
     const job=jobs[event.jobId];if(!job)continue;
     const cancelled=event.deleted||job.deleted||job.status==='cancelled';
     const crew=(event.contractorIds||[]).map(id=>people[id]?.name).filter(Boolean).join(', ');
-    const title=String(cfg.titleTemplate||'{person} - Work').replace(/\{(person|job|type)\}/g,(_,k)=>({person:cfg.displayName,job:job.title,type:event.type==='prep'?'Prep':event.type==='pour'?'Pour':'Work'}[k]));
+    const title=String(cfg.titleTemplate||'{person} - Work').replace(/\{(person|job|type)\}/g,(_,k)=>({person:cfg.displayName,job:job.title,type:event.type==='excavate'?'Excavate':event.type==='prep'?'Prep':event.type==='pour'?'Pour':'Work'}[k]));
     lines.push('BEGIN:VEVENT','UID:'+event.id+'@brunacci.app','DTSTAMP:'+stamp([event.updatedAt,job.updatedAt].filter(Boolean).sort().pop()||'2026-01-01T00:00:00.000Z'),'SEQUENCE:'+((event.version||0)+(job.version||0)),'DTSTART:'+stamp(localUTC(event.start)),'DTEND:'+stamp(localUTC(event.end)),'SUMMARY:'+icsEscape(title),'STATUS:'+(cancelled?'CANCELLED':'CONFIRMED'));
     if(cfg.shareLocation)lines.push('LOCATION:'+icsEscape(job.address));
     const details=[];if(cfg.shareCrew&&crew)details.push('Crew: '+crew);if(cfg.shareNotes&&job.notes)details.push(job.notes);

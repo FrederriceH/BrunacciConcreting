@@ -1,62 +1,30 @@
-# One-time setup
+# Brunacci Concreting
 
-## Publish
-Repository → Settings → Pages → **Source: GitHub Actions**.
-Run **Publish phone app** under Actions if necessary.
+Open https://frederriceh.github.io/BrunacciConcreting/ in Safari, then Share → Add to Home Screen.
 
-App address: https://frederriceh.github.io/BrunacciConcreting/
+## Backup and recovery
+Choose **More → Unlock backup** and enter the app password once. The phone remembers its connection. A replacement phone uses the same password to restore jobs, contractors, settings and file records. Photos download when opened; **Save all offline** downloads a job’s files.
 
-Open in Safari → Share → Add to Home Screen.
+The connection is stored encrypted in `public/backup-connection.json`. The password decrypts it locally; the access key is never committed as plaintext. Job records and photos are stored in `backup/` and `photos/` in the private source repository. Only `public/` is published.
 
-## Private GitHub backup
-Create **FrederriceH/BrunacciConcretingData**, set it to **Private**, and add a README.
+Jobs, days, contractors, notes, expenses and downloaded photos work offline. Changes upload when the app is open with internet. Unsynced work still needs an exported backup. **Other options → Export backup** includes locally saved photos; exports exclude access keys.
 
-Create a fine-grained personal access token in GitHub account settings:
-- Only select the **BrunacciConcretingData** repository.
-- **Contents → Read and write**. Metadata read access is automatic.
-- Choose an expiry and keep the key in a password manager.
+GitHub Pages must be available for the repository’s visibility and account plan. Making a Pages repository private can disable its site on a free GitHub plan.
 
-In the app, choose **More → Connect backup**. Enter the private repository name and access key.
+## Calendar
+Swipe left/right to change month. Tap an empty day to create/link a job. Tap an occupied day to see its jobs. Use **Select days**, tap dates (including dates in different months), then **Continue**. Choose an existing/new job, each day’s Excavate/Prep/Pour type, working hours and contractors. Individual days remain editable under **Days**.
 
-Enter the key in the app, not in chat or source code. Public backup repositories are rejected. Credentials stay on the phone and are excluded from exports and synced settings.
+## Addresses
+Address suggestions use Photon/OpenStreetMap with an Australian filter and Sydney location bias. Selecting a result sets the address and map coordinates. A unique house-number/street match can be applied automatically on save. Ambiguous addresses are retained for selection; the app does not invent precise pins. Offline addresses save immediately and retry matching when online. Address coverage depends on OpenStreetMap data. Map tiles require internet.
 
-ChatGPT's GitHub connection authorizes ChatGPT's tools; it does not give credentials to the app on a phone.
+## Calendar sharing
+Set the title and included fields in **More → Calendar sharing → Options**, then **Share calendar → + Calendar link**. For example, use `Sam - Work` with location on and crew/notes off.
 
-### Replacement phone
-Open the app and reconnect the same repository. A new access key can be generated from the owning GitHub account; the original device/key is not required. Jobs, contractors and settings restore. Open photos to download them, or choose **Save all offline**.
+Each link has separate saved options. Use **Apply options** to copy current options to an existing link. Anyone with its long random link can read the selected details. Subscription files are written under `public/calendars/`; GitHub Actions publishes them to Pages. Publishing takes time; calendars refresh periodically rather than instantly. Revoking deletes the published feed on the next deployment. Existing calendar caches may retain old entries until refreshed.
 
-Unsynced work still needs a local export or device backup.
+Open the link on iPhone to subscribe. In Google Calendar on a computer, use **Other calendars → From URL**. No Google client ID is needed for subscription sharing. This is one-way sharing; external edits do not change jobs.
 
-## Calendar invitations and replies
-The app calls Google Calendar directly from the browser. No custom backend is hosted outside GitHub.
+## Contractor invitation responses (optional Google integration)
+Automatic emailed invitations and RSVP tracking use the Google Calendar API. A GitHub access key cannot authorize Google. Enable Google Calendar API, create a Web OAuth client for origin `https://frederriceh.github.io`, and put its public client ID in `public/config.json` or Calendar options → Calendar connection. Configure consent/test users as required by Google. No client secret goes in the app.
 
-In Google Cloud Console:
-1. Enable **Google Calendar API**.
-2. Configure the OAuth consent screen. In testing mode, add the owner's Google email as a test user.
-3. Create a **Web application** OAuth client.
-4. Add Authorized JavaScript origin **https://frederriceh.github.io**.
-5. Put the public client ID in **public/config.json**, under **googleClientId**, or enter it in **More → Calendar options → Calendar connection**.
-
-The client ID is public configuration. Do not put a client secret in the app.
-
-Choose **Connect Calendar** and grant access to the owner's Google account. Its primary calendar handles work invitations.
-
-Add contractor emails, open a booking's **Crew** button, and select **Send invite**. People respond through their normal calendar invitation. The response appears in the app after syncing with an active Google connection.
-
-Google access is temporary: reconnect when prompted. Its access token is kept in memory and is never saved to GitHub.
-
-## Wife's calendar
-Set the title and fields in **Calendar options**. For example, **Sam - Work**, location on, crew/notes off.
-
-Choose **Share calendar → + Share** and enter her name and email. Matching future bookings are sent as calendar invitations with selected fields. Google delivers to Google and non-Google addresses; Apple Calendar users may need to accept invitations.
-
-Each share saves its own options. Use **Apply options** to update an existing share from current options. **Remove** cancels its entries when Calendar is next connected.
-
-External calendar edits do not change app jobs.
-
-## Extra recovery
-**Export backup** includes records and locally downloaded photos, but no access keys. **Import backup** restores that file.
-
-The private repository also keeps committed backup history. Monitor its size as photos accumulate. Removing an item from the app does not erase older GitHub commits.
-
-Automated tests cover conflicts, privacy, binary photo storage, offline workflows and a simulated replacement phone. Test real GitHub/Google connections and a physical iPhone after setup.
+Connect Google from a day’s **Crew** screen. Contractors accept the normal calendar invitation, and the app reads their response while the Google connection is active. Rescheduling requires reconfirmation. Google access tokens stay in memory and may require reconnecting.

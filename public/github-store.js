@@ -40,5 +40,15 @@ export class GitHubBackup {
   try{await this.call(this.fileURL(path));return;}catch(e){if(e.status!==404)throw e;}
   await this.call(this.root+'/contents/'+path,{method:'PUT',body:JSON.stringify({message:'Back up job photo or document',content:encode64(new Uint8Array(await blob.arrayBuffer())),branch:this.branch})});
  }
+ async publishCalendar(token,content){
+  if(!/^[a-f0-9]{64}$/.test(token))throw Error('Invalid calendar link.');
+  const path='public/calendars/'+token+'.ics';
+  for(let attempt=0;attempt<3;attempt++){
+   let old;try{old=await this.call(this.fileURL(path));}catch(e){if(e.status!==404)throw e;}
+   if(content===null&&!old)return;
+   if(content!==null&&old?.content&&dec.decode(decode64(old.content))===content)return;
+   try{await this.call(this.root+'/contents/'+path,{method:content===null?'DELETE':'PUT',body:JSON.stringify({message:content===null?'Remove shared calendar':'Update shared calendar',branch:this.branch,...(old?{sha:old.sha}:{}),...(content===null?{}:{content:encode64(enc.encode(content))})})});return;}catch(e){if(![409,422].includes(e.status)||attempt===2)throw e;}
+  }
+ }
  async getFile(id,type){const response=await this.call(this.fileURL('photos/'+id),{},true);return new Blob([await response.arrayBuffer()],{type:type||'application/octet-stream'});}
 }

@@ -1,4 +1,6 @@
 import {GitHubBackup} from './github-store.js';
+import {unlockConnection} from './connection.js';
+import {AddressSearch,strongAddress} from './addresses.js';
 import {GoogleCalendar} from './google-calendar.js';
 import {emptyState,live,DEFAULT_SETTINGS,estimateVolume,validate,queueChange,integrateSync,calendarICS,invitationStatus} from './domain.js';
 const $=s=>document.querySelector(s),app=$('#app'),modal=$('#modal');
@@ -11,6 +13,8 @@ const countPending=()=>Object.keys(box.pending).length+Object.keys(box.outbox).l
 const icons={calendar:'<rect x="3" y="5" width="18" height="16" rx="2"/><path d="M7 3v4m10-4v4M3 10h18"/>',jobs:'<rect x="3" y="6" width="18" height="15" rx="2"/><path d="M8 6V3h8v3M3 12h18m-9-2v4"/>',crew:'<circle cx="9" cy="8" r="3"/><path d="M3 21v-3a6 6 0 0 1 12 0v3m2-16a3 3 0 0 1 0 6m1 3a5 5 0 0 1 3 5v2"/>',gallery:'<rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8" cy="8" r="1"/><path d="m3 17 5-5 4 4 4-6 5 7"/>',more:'<circle cx="5" cy="12" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/>'};
 let publicConfig={googleClientId:''};
 let googleCalendar;
+const addressSearch=new AddressSearch();
+let selectingDays=false,selectedDays=new Set(),swipeStart=null,suppressDayClickUntil=0;
 let db,box,view='calendar',jobId=null,jobTab='details',selected=today(),month=selected.slice(0,7),filter='',statusFilter='active',galleryFilter='',syncing=false,server={configured:false},syncError='',calendarError='',mapObject,photoURLs=new Map(),serverChecked=false;
 async function openDB(){return new Promise((resolve,reject)=>{const r=indexedDB.open('brunacci-v1',1);r.onupgradeneeded=()=>{r.result.createObjectStore('kv');r.result.createObjectStore('blobs');};r.onsuccess=()=>resolve(r.result);r.onerror=()=>reject(r.error);});}
 async function read(store,key){return new Promise((resolve,reject)=>{const r=db.transaction(store).objectStore(store).get(key);r.onsuccess=()=>{const value=r.result;resolve(store==='blobs'&&value?.bytes?new Blob([value.bytes],{type:value.type}):value);};r.onerror=()=>reject(r.error);});}
@@ -44,7 +48,7 @@ const area=(label,name,value='')=>'<label for="f-'+name+'">'+label+'</label><tex
 const check=(label,name,checked,value='on')=>'<label class="check"><input type="checkbox" name="'+name+'" value="'+esc(value)+'" '+(checked?'checked':'')+'>'+esc(label)+'</label>';
 const selectField=(label,name,value,options)=>'<label for="f-'+name+'">'+label+'</label><select id="f-'+name+'" name="'+name+'">'+options.map(o=>'<option value="'+esc(o[0])+'" '+(value===o[0]?'selected':'')+'>'+esc(o[1])+'</option>').join('')+'</select>';
 const formEnd=label=>'<div class="field-error" role="alert"></div><div class="actions"><button type="submit">'+label+'</button><button type="button" class="ghost" data-action="close">Cancel</button></div></form>';
-function onForm(handler){modal.querySelector('form').onsubmit=async e=>{e.preventDefault();const button=e.submitter;button.disabled=true;try{await handler(new FormData(e.target));modal.close();}catch(error){modal.querySelector('.field-error').textContent=error.message;}finally{button.disabled=false;}};}
+function onForm(handler){modal.querySelector('form').onsubmit=async e=>{e.preventDefault();const form=e.target,button=e.submitter;button.disabled=true;try{await handler(new FormData(form));if(form.isConnected)modal.close();}catch(error){if(form.isConnected)form.querySelector('.field-error').textContent=error.message;else toast(error.message);}finally{button.disabled=false;}};}
 function header(title,subtitle,action,label){return '<div class="page-heading"><div><h1>'+title+'</h1>'+(subtitle?'<p class="muted">'+subtitle+'</p>':'')+'</div>'+(action?'<button data-action="'+action+'">'+label+'</button>':'')+'</div>';}
 function empty(title,action,label){return '<div class="card empty"><h2>'+title+'</h2>'+(action?'<button data-action="'+action+'">'+label+'</button>':'')+'</div>';}
 function syncLabel(){if(!navigator.onLine)return 'Offline · '+countPending()+' pending';if(syncing)return 'Syncing…';if(syncError)return 'Sync needs attention';if(!box.github)return 'On this phone';return countPending()?countPending()+' pending':'Backed up';}
@@ -63,12 +67,36 @@ function eventCard(event){
  const confirmed=invites.filter(i=>invitationStatus(i,event,job)==='confirmed').map(i=>i.contractorId);
  return '<article class="card event-row '+event.type+'"><div class="row between"><div><p class="event-time">'+esc(event.start.slice(11))+'–'+esc(event.end.slice(11))+' · '+esc(event.type)+'</p><h3>'+esc(job?.title||'Job')+'</h3></div><button class="ghost" data-action="edit-event" data-id="'+event.id+'">Edit</button></div><p class="muted">'+esc(job?.address||'')+'</p><div class="row">'+crew.map(n=>'<span class="badge">'+esc(n)+'</span>').join('')+'</div><div class="actions"><button class="secondary" data-action="open-job" data-id="'+event.jobId+'">Job</button><button class="ghost" data-action="requests" data-id="'+event.id+'">Crew · '+new Set(confirmed).size+'/'+crew.length+' confirmed</button></div></article>';
 }
+function calendarEvents(day){return live(box.state,'events').filter(e=>{const j=box.state.jobs[e.jobId];return j&&!j.deleted&&j.status!=='cancelled'&&e.start.slice(0,10)<=day&&e.end.slice(0,10)>=day;}).sort((a,b)=>a.start.localeCompare(b.start));}
+function changeMonth(delta){const [y,m]=month.split('-').map(Number),d=new Date(y,m-1+delta,1,12);month=d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0');render();}
 function calendarPage(){
- const jobs=live(box.state,'jobs'),events=live(box.state,'events').filter(e=>jobs.some(j=>j.id===e.jobId&&j.status!=='cancelled'));
  const [year,mo]=month.split('-').map(Number),first=new Date(year,mo-1,1,12),offset=(first.getDay()+6)%7;
- const days=Array.from({length:42},(_,i)=>{const d=new Date(year,mo-1,i-offset+1,12),key=[d.getFullYear(),String(d.getMonth()+1).padStart(2,'0'),String(d.getDate()).padStart(2,'0')].join('-'),es=events.filter(e=>e.start.slice(0,10)<=key&&e.end.slice(0,10)>=key);return '<button class="day '+(key.slice(0,7)!==month?'dim ':'')+(key===today()?'today ':'')+(key===selected?'selected':'')+'" data-day="'+key+'" aria-label="'+esc(dateLabel(key))+'"><span class="dayno">'+d.getDate()+'</span>'+es.slice(0,3).map(e=>'<span class="cal-event '+e.type+'">'+esc(box.state.jobs[e.jobId]?.title)+'</span>').join('')+(es.length>3?'<small>+'+(es.length-3)+'</small>':'')+'</button>';}).join('');
- const selectedEvents=events.filter(e=>e.start.slice(0,10)<=selected&&e.end.slice(0,10)>=selected).sort((a,b)=>a.start.localeCompare(b.start));
- return header('Calendar','', 'new-event','+ Booking')+'<div class="toolbar row between"><button class="ghost" data-action="prev-month" aria-label="Previous month">‹</button><h2 style="margin:0">'+first.toLocaleDateString('en-AU',{month:'long',year:'numeric'})+'</h2><button class="ghost" data-action="next-month" aria-label="Next month">›</button><button class="secondary" data-action="today">Today</button></div><div class="calendar"><div class="weekdays">'+['MON','TUE','WED','THU','FRI','SAT','SUN'].map(d=>'<span>'+d+'</span>').join('')+'</div><div class="days">'+days+'</div></div><p class="legend">Green: prep · Orange: pour</p><section class="schedule-list"><div class="row between"><h2>'+esc(dateLabel(selected))+'</h2><button class="ghost" data-action="new-event">+ Add</button></div>'+selectedEvents.map(eventCard).join('')+(selectedEvents.length?'':'<p class="muted">No bookings.</p>')+'</section>';
+ const days=Array.from({length:42},(_,i)=>{const d=new Date(year,mo-1,i-offset+1,12),key=[d.getFullYear(),String(d.getMonth()+1).padStart(2,'0'),String(d.getDate()).padStart(2,'0')].join('-'),es=calendarEvents(key),active=selectingDays?selectedDays.has(key):key===selected;return '<button class="day '+(key.slice(0,7)!==month?'dim ':'')+(key===today()?'today ':'')+(active?'selected':'')+'" data-day="'+key+'" aria-pressed="'+active+'" aria-label="'+esc(dateLabel(key))+'"><span class="dayno">'+d.getDate()+'</span>'+es.slice(0,3).map(e=>'<span class="cal-event '+e.type+'">'+esc(box.state.jobs[e.jobId]?.title)+'</span>').join('')+(es.length>3?'<small>+'+(es.length-3)+'</small>':'')+'</button>';}).join('');
+ const events=calendarEvents(selected);
+ return header('Calendar','',selectingDays?'cancel-selection':'select-days',selectingDays?'Cancel':'Select days')+'<div class="toolbar row between"><button class="ghost" data-action="prev-month" aria-label="Previous month">‹</button><h2 style="margin:0">'+first.toLocaleDateString('en-AU',{month:'long',year:'numeric'})+'</h2><button class="ghost" data-action="next-month" aria-label="Next month">›</button><button class="secondary" data-action="today">Today</button></div><div class="calendar"><div class="weekdays">'+['MON','TUE','WED','THU','FRI','SAT','SUN'].map(d=>'<span>'+d+'</span>').join('')+'</div><div class="days">'+days+'</div></div>'+(selectingDays?'<div class="selection-bar"><b>'+selectedDays.size+' days selected</b><button data-action="plan-days" '+(!selectedDays.size?'disabled':'')+'>Continue</button></div>':'<section class="schedule-list"><div class="row between"><h2>'+esc(dateLabel(selected))+'</h2><button class="ghost" data-action="new-event">+ Day</button></div>'+events.map(eventCard).join('')+(events.length?'':'<button class="secondary" data-action="plan-single-day">+ New job on this day</button>')+'</section>');
+}
+function dayPlanner(dates=[selected],forceNew=false){
+ dates=[...dates].sort();const jobs=live(box.state,'jobs').filter(j=>!['cancelled','complete'].includes(j.status));
+ dialog(dates.length===1?dateLabel(dates[0]):'Plan '+dates.length+' days','<form>'+selectField('Job','planJob',forceNew||!jobs.length?'new':view==='job'?jobId:jobs[0].id,[['new','+ New job'],...jobs.map(j=>[j.id,j.title])])+'<div id="plan-new-job">'+field('Job name','title','','text','maxlength="180"')+field('Address','address','','text','autocomplete="off"')+'<div id="address-results"></div></div><div class="day-plan-list">'+dates.map((date,i)=>'<div class="plan-day"><b>'+esc(dateLabel(date))+'</b>'+selectField('Work','type-'+i,i===dates.length-1&&dates.length>1?'pour':'prep',[['excavate','Excavate'],['prep','Prep'],['pour','Pour']])+'</div>').join('')+'</div><div class="grid2 form-grid"><div>'+field('Start','startTime','07:00','time','required')+'</div><div>'+field('Finish','endTime','15:00','time','required')+'</div></div><label>Contractors · all selected days</label>'+live(box.state,'contractors').map(c=>check(c.name,'contractorIds',false,c.id)).join('')+formEnd('Save days'));
+ const choice=modal.querySelector('[name=planJob]'),newJob=$('#plan-new-job');const toggle=()=>{newJob.hidden=choice.value!=='new';modal.querySelector('[name=title]').required=choice.value==='new';};choice.onchange=toggle;toggle();
+ const address=attachAddress(modal.querySelector('[name=address]'));
+ onForm(async data=>{
+  let job=data.get('planJob'),newRecord;
+  if(job==='new'){newRecord={id:uid(),title:data.get('title').trim(),address:data.get('address').trim(),status:'planned',waste:10,...await address.resolve()};job=newRecord.id;}
+  const records=dates.map((date,i)=>({id:uid(),jobId:job,type:data.get('type-'+i),start:date+'T'+data.get('startTime'),end:date+'T'+data.get('endTime'),contractorIds:data.getAll('contractorIds')}));
+  if(newRecord)validate('jobs',newRecord);for(const r of records)validate('events',r);
+  await updateBox(b=>{for(const [kind,r] of [...(newRecord?[['jobs',newRecord]]:[]),...records.map(r=>['events',r])]){r.version=0;r.updatedAt=new Date().toISOString();b.pending=queueChange(b.pending,kind,r,null);b.state[kind][r.id]=r;}});
+  selectingDays=false;selectedDays.clear();selected=dates[0];month=selected.slice(0,7);view='calendar';render();void sync();
+ });
+}
+function attachAddress(input,existing={}){
+ const results=$('#address-results');let picked=existing.address===input.value&&existing.lat!==''&&existing.lat!=null?{address:existing.address,lat:existing.lat,lng:existing.lng,addressVerified:existing.addressVerified}:null,timer,request=0;
+ input.oninput=()=>{picked=null;clearTimeout(timer);const n=++request;if(input.value.trim().length<5){results.innerHTML='';return;}timer=setTimeout(async()=>{try{const query=input.value.trim(),items=await addressSearch.search(query);if(n!==request||!input.isConnected)return;results.innerHTML=items.map((p,i)=>'<button type="button" class="address-option" data-address-index="'+i+'">'+esc(p.address)+'</button>').join('')+(items.length?'<small>© OpenStreetMap contributors</small>':'');results.querySelectorAll('button').forEach((button,i)=>button.onclick=()=>{picked=items[i];input.value=picked.address;results.innerHTML='';});}catch{results.innerHTML='';}},700);};
+ return {async resolve(){clearTimeout(timer);request++;const value=input.value.trim();if(!value)return {address:'',lat:'',lng:'',addressPending:false,addressVerified:false};if(picked)return {...picked,addressPending:false};try{const candidates=await addressSearch.search(value),match=strongAddress(value,candidates);if(match)return {...match,addressPending:false};}catch{}return {address:value,lat:'',lng:'',addressPending:true,addressVerified:false};}};
+}
+async function resolveAddresses(){
+ if(!navigator.onLine||resolveAddresses.running)return;resolveAddresses.running=true;
+ try{for(const job of live(box.state,'jobs').filter(j=>j.address&&(!j.lat||j.addressPending))){try{const match=strongAddress(job.address,await addressSearch.search(job.address));if(match){const current=box.state.jobs[job.id];if(current.address===job.address)await save('jobs',{...current,...match,addressPending:false});}}catch{break;}}}finally{resolveAddresses.running=false;}
 }
 function jobsPage(){
  const jobs=live(box.state,'jobs').filter(j=>(statusFilter==='all'||statusFilter==='active'?!['complete','cancelled'].includes(j.status)||statusFilter==='all':j.status===statusFilter)&&[j.title,j.address,j.customer].join(' ').toLowerCase().includes(filter.toLowerCase())).sort((a,b)=>String(b.updatedAt||'').localeCompare(String(a.updatedAt||'')));
@@ -81,11 +109,11 @@ function jobPage(){
  const events=live(box.state,'events').filter(e=>e.jobId===j.id).sort((a,b)=>a.start.localeCompare(b.start)),expenses=live(box.state,'expenses').filter(e=>e.jobId===j.id),files=live(box.state,'files').filter(f=>f.jobId===j.id);
  const tabs=['details','bookings','photos','expenses'];
  let content='';
- if(jobTab==='details')content='<div class="card"><dl class="detail">'+[['Status',j.status],['Customer',j.customer],['Phone',j.phone],['Address',j.address],['Area',(j.area||0)+' m²'],['Thickness',(j.depth||0)+' mm'],['Estimate',(j.volume||estimateVolume(j.area||0,j.depth||0,j.waste??10))+' m³'],['Concrete',j.supplier],['Booked',j.concreteBooked?'Yes':'No'],['Delivery',j.bookedTime?.replace('T',' ')],['Volume',(j.bookedVolume||0)+' m³'],['Notes',j.notes]].filter(x=>x[1]!==undefined&&x[1]!=='').map(([k,v])=>'<dt>'+k+'</dt><dd>'+esc(v)+'</dd>').join('')+'</dl><div class="actions"><button class="secondary" data-action="set-pin">Set map pin</button><button class="secondary" data-action="edit-job" data-id="'+j.id+'">Edit job</button>'+(j.address?'<a class="button secondary" target="_blank" rel="noopener" href="https://maps.apple.com/?q='+encodeURIComponent(j.address)+'">Directions</a>':'')+'</div></div>';
- if(jobTab==='bookings')content='<button data-action="new-event" style="margin-bottom:16px">+ Booking</button>'+events.map(eventCard).join('')+(events.length?'':'<p class="muted">No bookings.</p>');
+ if(jobTab==='details')content='<div class="card"><dl class="detail">'+[['Status',j.status],['Customer',j.customer],['Phone',j.phone],['Address',j.address],['Area',(j.area||0)+' m²'],['Thickness',(j.depth||0)+' mm'],['Estimate',(j.volume||estimateVolume(j.area||0,j.depth||0,j.waste??10))+' m³'],['Concrete',j.supplier],['Booked',j.concreteBooked?'Yes':'No'],['Delivery',j.bookedTime?.replace('T',' ')],['Volume',(j.bookedVolume||0)+' m³'],['Notes',j.notes]].filter(x=>x[1]!==undefined&&x[1]!=='').map(([k,v])=>'<dt>'+k+'</dt><dd>'+esc(v)+'</dd>').join('')+'</dl><div class="actions"><button class="ghost" data-action="lookup-address">Check address</button><button class="secondary" data-action="edit-job" data-id="'+j.id+'">Edit job</button>'+(j.address?'<a class="button secondary" target="_blank" rel="noopener" href="https://maps.apple.com/?q='+encodeURIComponent(j.address)+'">Directions</a>':'')+'</div></div>';
+ if(jobTab==='bookings')content='<button data-action="new-event" style="margin-bottom:16px">+ Day</button>'+events.map(eventCard).join('')+(events.length?'':'<p class="muted">No days planned.</p>');
  if(jobTab==='photos')content='<div class="toolbar"><button data-action="add-file" data-category="photo">+ Photos</button><button class="secondary" data-action="add-file" data-category="invoice">+ Invoice / receipt</button><button class="ghost" data-action="cache-files">Save all offline</button></div>'+photosGrid(files);
  if(jobTab==='expenses')content='<div class="card row between"><div><small>Total expenses</small><div class="stat">'+money(expenses.reduce((n,e)=>n+Number(e.amount),0))+'</div></div><button data-action="new-expense">+ Expense</button></div>'+expenses.map(e=>'<article class="card row between"><div><h3>'+esc(e.title)+'</h3><small>'+esc(e.category)+' · '+esc(e.date)+'</small></div><div><b>'+money(e.amount)+'</b><button class="ghost" data-action="edit-expense" data-id="'+e.id+'" style="margin-left:10px">Edit</button></div></article>').join('');
- return '<button class="ghost" data-view="jobs" style="margin-bottom:15px">‹ Jobs</button>'+header(esc(j.title),esc(j.address||''),'edit-job-current','Edit')+'<div class="subnav">'+tabs.map(t=>'<button class="'+(jobTab===t?'active':'')+'" data-tab="'+t+'">'+({details:'Details',bookings:'Bookings',photos:'Photos & invoices',expenses:'Expenses'}[t])+'</button>').join('')+'</div>'+content;
+ return '<button class="ghost" data-view="jobs" style="margin-bottom:15px">‹ Jobs</button>'+header(esc(j.title),esc(j.address||''),'edit-job-current','Edit')+'<div class="subnav">'+tabs.map(t=>'<button class="'+(jobTab===t?'active':'')+'" data-tab="'+t+'">'+({details:'Details',bookings:'Days',photos:'Photos & invoices',expenses:'Expenses'}[t])+'</button>').join('')+'</div>'+content;
 }
 function photosGrid(files){return files.length?'<div class="photo-grid">'+files.map(f=>'<article class="photo" data-action="view-file" data-id="'+f.id+'">'+(f.type.startsWith('image/')?'<img data-file="'+f.id+'" alt="'+esc(f.name)+'">':'<div class="file-placeholder">PDF</div>')+'<div class="caption">'+esc(f.name)+'<br><small>'+esc(f.category==='photo'?'Photo':'Invoice / receipt')+(box.uploads[f.id]?' · Upload pending':'')+'</small></div></article>').join('')+'</div>':'<p class="muted">No files.</p>';}
 function galleryPage(){const files=live(box.state,'files').filter(f=>!galleryFilter||f.jobId===galleryFilter);return header('Photos & files','')+'<div class="toolbar"><select id="gallery-filter" aria-label="Select job"><option value="">All jobs</option>'+live(box.state,'jobs').map(j=>'<option value="'+j.id+'" '+(galleryFilter===j.id?'selected':'')+'>'+esc(j.title)+'</option>').join('')+'</select></div>'+photosGrid(files);}
@@ -104,15 +132,16 @@ function makeMap(){
  if(bounds.length)mapObject.fitBounds(bounds,{padding:[25,25],maxZoom:14});
 }
 function morePage(){
- const pending=countPending(),setting=getSettings();
- return header('More','')+'<div class="card"><h2>Backup</h2><p>'+esc(box.github?.repository||'On this phone only')+'</p><p class="muted">'+(box.lastSync?'Last synced '+new Date(box.lastSync).toLocaleString('en-AU'):'No cloud backup yet')+'</p>'+(pending?'<p>'+pending+' change(s) pending</p>':'')+(syncError?'<p class="field-error">'+esc(syncError)+'</p>':'')+'<div class="actions"><button data-action="'+(box.email?'sync':'login')+'">'+(box.email?'Sync now':'Connect backup')+'</button>'+(box.github?'<button class="ghost" data-action="login">Reconnect</button>':'')+'<button class="secondary" data-action="export">Export backup</button><button class="ghost" data-action="import">Import backup</button></div></div><div class="card"><h2>Calendar sharing</h2>'+(calendarError?'<p class="field-error">'+esc(calendarError)+'</p>':'')+'<p class="muted">'+esc(setting.titleTemplate.replace('{person}',setting.displayName))+'</p><div class="actions"><button data-action="connect-calendar">'+(googleCalendar?.connected?'Calendar connected':'Connect Calendar')+'</button><button class="secondary" data-action="calendar-settings">Calendar options</button><button class="secondary" data-action="feeds">Share calendar</button><button class="ghost" data-action="export-calendar">Download calendar</button></div></div><div class="card"><h2>Tools</h2><div class="actions"><button class="secondary" data-view="map">Job map</button><button class="secondary" data-action="storage">Phone storage</button><button class="ghost" data-action="install">Add to Home Screen</button>'+(box.email?'<button class="danger" data-action="logout">Sign out</button>':'')+'</div></div>';
+ const setting=getSettings();
+ return header('More','')+'<div class="card"><div class="settings-row"><div><h2>Backup</h2><small>'+esc(box.lastSync?'Saved '+new Date(box.lastSync).toLocaleString('en-AU'):'On this phone')+'</small></div><button data-action="'+(box.github?'sync':'login')+'">'+(box.github?'Sync now':'Unlock backup')+'</button></div>'+(syncError?'<p class="field-error">'+esc(syncError)+'</p>':'')+'</div><div class="card"><h2>Calendar sharing</h2><p class="muted">'+esc(setting.titleTemplate.replace('{person}',setting.displayName))+'</p><div class="actions"><button data-action="feeds">Share calendar</button><button class="secondary" data-action="calendar-settings">Options</button></div>'+(calendarError?'<p class="field-error">'+esc(calendarError)+'</p>':'')+'</div><div class="card"><button class="secondary full" data-view="map">Job map</button><details style="margin-top:20px"><summary>Other options</summary><div class="actions"><button class="ghost" data-action="export">Export backup</button><button class="ghost" data-action="import">Import backup</button><button class="ghost" data-action="export-calendar">Download calendar</button><button class="ghost" data-action="storage">Phone storage</button><button class="ghost" data-action="install">Add to Home Screen</button>'+(getSettings().googleClientId||publicConfig.googleClientId?'<button class="ghost" data-action="connect-calendar">Google work invites</button>':'')+(box.github?'<button class="ghost" data-action="login">Unlock another connection</button><button class="danger" data-action="logout">Sign out</button>':'')+'</div></details></div>';
 }
 function jobForm(id){
  const j=box.state.jobs[id]||{id:uid(),title:'',status:'planned',waste:10};
- dialog(id?'Edit job':'New job','<form>'+field('Job name','title',j.title,'text','required maxlength="180"')+selectField('Status','status',j.status,[['planned','Planned'],['preparing','Preparing'],['booked','Pour booked'],['complete','Complete'],['cancelled','Cancelled']])+field('Customer','customer',j.customer)+field('Phone','phone',j.phone,'tel')+field('Address','address',j.address)+
- '<div class="grid2 form-grid">'+field('Area (m²)','area',j.area,'number','min="0" step="0.01"')+field('Thickness (mm)','depth',j.depth,'number','min="0" step="1"')+field('Allowance (%)','waste',j.waste??10,'number','min="0" step="1"')+field('Volume override (m³)','volume',j.volume,'number','min="0" step="0.01"')+'</div><p id="estimate" class="muted"></p><hr class="divider">'+check('Concrete booked','concreteBooked',j.concreteBooked)+field('Supplier','supplier',j.supplier)+field('Delivery date & time','bookedTime',j.bookedTime,'datetime-local')+field('Booked volume (m³)','bookedVolume',j.bookedVolume,'number','min="0" step="0.01"')+area('Notes','notes',j.notes)+'<details><summary>Map pin</summary><div class="grid2 form-grid">'+field('Latitude','lat',j.lat,'number','step="any" min="-90" max="90"')+field('Longitude','lng',j.lng,'number','step="any" min="-180" max="180"')+'</div></details>'+formEnd('Save job'));
+ const metric=(label,name,value,extra='')=>'<div>'+field(label,name,value,'number','min="0" step="0.01" '+extra)+'</div>';
+ dialog(id?'Edit job':'New job','<form>'+field('Job name','title',j.title,'text','required maxlength="180"')+field('Address','address',j.address,'text','autocomplete="off"')+'<div id="address-results"></div>'+area('Notes','notes',j.notes)+'<details '+(id?'':'open')+'><summary>Job details</summary>'+selectField('Status','status',j.status,[['planned','Planned'],['preparing','Preparing'],['booked','Pour booked'],['complete','Complete'],['cancelled','Cancelled']])+field('Customer','customer',j.customer)+field('Phone','phone',j.phone,'tel')+'<div class="grid2 form-grid">'+metric('Area (m²)','area',j.area)+metric('Thickness (mm)','depth',j.depth)+metric('Allowance (%)','waste',j.waste??10)+metric('Volume (m³) · optional','volume',j.volume)+'</div><p id="estimate" class="muted"></p></details><details><summary>Concrete delivery</summary>'+check('Concrete booked','concreteBooked',j.concreteBooked)+field('Supplier','supplier',j.supplier)+field('Delivery date & time','bookedTime',j.bookedTime,'datetime-local')+metric('Booked volume (m³)','bookedVolume',j.bookedVolume)+'</details>'+formEnd('Save job'));
+ const address=attachAddress(modal.querySelector('[name=address]'),j);
  const update=()=>{$('#estimate').textContent='Estimate: '+estimateVolume(modal.querySelector('[name=area]').value,modal.querySelector('[name=depth]').value,modal.querySelector('[name=waste]').value)+' m³';};modal.querySelector('form').addEventListener('input',update);update();
- onForm(async data=>{await save('jobs',{...j,...Object.fromEntries(data),concreteBooked:data.has('concreteBooked')});jobId=j.id;jobTab='details';view='job';render();});
+ onForm(async data=>{await save('jobs',{...j,...Object.fromEntries(data),...await address.resolve(),concreteBooked:data.has('concreteBooked')});jobId=j.id;jobTab='details';view='job';render();});
 }
 function contractorForm(id){
  const c=box.state.contractors[id]||{id:uid(),name:''};
@@ -122,7 +151,7 @@ function contractorForm(id){
 function eventForm(id){
  if(!live(box.state,'jobs').length){jobForm();return;}
  const e=box.state.events[id]||{id:uid(),jobId:view==='job'?jobId:live(box.state,'jobs')[0].id,type:'prep',start:selected+'T07:00',end:selected+'T15:00',contractorIds:[]};
- dialog(id?'Edit booking':'New booking','<form>'+selectField('Job','jobId',e.jobId,live(box.state,'jobs').filter(j=>j.status!=='cancelled').map(j=>[j.id,j.title]))+selectField('Work','type',e.type,[['prep','Prep'],['pour','Pour'],['other','Other']])+field('Start · Sydney time','start',e.start,'datetime-local','required')+field('Finish · Sydney time','end',e.end,'datetime-local','required')+'<label>Contractors</label>'+live(box.state,'contractors').map(c=>check(c.name,'contractorIds',e.contractorIds.includes(c.id),c.id)).join('')+(live(box.state,'contractors').length?'':'<p class="muted">Add people under Contractors.</p>')+formEnd('Save booking')+(id?'<div class="actions"><button class="danger" data-action="cancel-event" data-id="'+id+'">Cancel booking</button></div>':''));
+ dialog(id?'Edit day':'New day','<form>'+selectField('Job','jobId',e.jobId,live(box.state,'jobs').filter(j=>j.status!=='cancelled').map(j=>[j.id,j.title]))+selectField('Work','type',e.type,[['excavate','Excavate'],['prep','Prep'],['pour','Pour']])+field('Start · Sydney time','start',e.start,'datetime-local','required')+field('Finish · Sydney time','end',e.end,'datetime-local','required')+'<label>Contractors</label>'+live(box.state,'contractors').map(c=>check(c.name,'contractorIds',e.contractorIds.includes(c.id),c.id)).join('')+(live(box.state,'contractors').length?'':'<p class="muted">Add people under Contractors.</p>')+formEnd('Save day')+(id?'<div class="actions"><button class="danger" data-action="cancel-event" data-id="'+id+'">Cancel day</button></div>':''));
  onForm(data=>save('events',{...e,...Object.fromEntries(data),contractorIds:data.getAll('contractorIds')}));
 }
 function expenseForm(id){
@@ -132,38 +161,48 @@ function expenseForm(id){
 }
 
 async function sync(){
- if(syncing||!box.email||!navigator.onLine||!server.configured)return;
+ if(syncing||!navigator.onLine)return;
  syncing=true;syncError='';render();
  try{
-  await api('me');
-  for(const id of Object.keys(box.uploads)){
-   const blob=await read('blobs',id);if(!blob)throw Error('A queued file is missing. Restore it from a backup.');
-   await api('files/'+id,{method:'PUT',headers:{'Content-Type':blob.type||box.state.files[id]?.type||'image/jpeg'},body:blob});
-   await updateBox(b=>{delete b.uploads[id];});
-  }
-  const snapshot=structuredClone(box.pending),changes=Object.values(snapshot).slice(0,150);
-  const result=changes.length?await api('sync',{method:'POST',body:JSON.stringify({changes})}):{...await api('state'),accepted:[],conflicts:[]};
-  await updateBox(b=>{const merged=integrateSync(b.state,b.pending,snapshot,result);Object.assign(b,merged);b.lastSync=new Date().toISOString();});
-  if(!box.conflicts.length&&!Object.keys(box.pending).length&&googleCalendar?.connected){
-   for(const request of Object.values(box.outbox)){
-    const result=await api('invitations',{method:'POST',body:JSON.stringify(request)});
-    await updateBox(b=>{delete b.outbox[request.id];b.links[request.id]=result.link;b.state.invitations||={};const record=result.invitation;b.pending=queueChange(b.pending,'invitations',record,b.state.invitations[record.id]);b.state.invitations[record.id]=record;});
+  if(box.github){
+   await api('me');
+   for(const id of Object.keys(box.uploads)){
+    const blob=await read('blobs',id);if(!blob)throw Error('A queued file is missing. Restore it from a backup.');
+    await backup().putFile(id,blob);await updateBox(b=>{delete b.uploads[id];});
    }
+   const snapshot=structuredClone(box.pending),changes=Object.values(snapshot).slice(0,150);
+   const result=changes.length?await backup().sync(changes):{...await backup().readState(),accepted:[],conflicts:[]};
+   await updateBox(b=>{Object.assign(b,integrateSync(b.state,b.pending,snapshot,result));b.lastSync=new Date().toISOString();});
+   if(!box.conflicts.length&&!Object.keys(box.pending).length)await publishCalendars();
   }
- if(googleCalendar?.connected){try{const updates=await googleCalendar.synchronize(box.state);if(updates.length)await updateBox(b=>{for(const {kind,record} of updates){b.pending=queueChange(b.pending,kind,record,b.state[kind][record.id]);b.state[kind][record.id]=record;}});}catch(error){calendarError=error.message;}}
- }catch(error){syncError=error.status===401?'Reconnect backup to resume syncing.':error.message;}
- finally{syncing=false;render();if(!syncError&&!box.conflicts.length&&Object.keys(box.pending).length)setTimeout(sync,500);}
+ }catch(error){syncError=error.status===401?'Unlock backup to resume syncing.':error.message;}
+ try{
+  if(googleCalendar?.connected){
+   for(const request of Object.values(box.outbox)){
+    const result=await googleCalendar.invite(request,box.state);
+    await updateBox(b=>{delete b.outbox[request.id];b.links[request.id]=result.link;const record=result.invitation;b.pending=queueChange(b.pending,'invitations',record,b.state.invitations[record.id]);b.state.invitations[record.id]=record;});
+   }
+   const updates=await googleCalendar.synchronize(box.state);if(updates.length)await updateBox(b=>{for(const {kind,record} of updates){b.pending=queueChange(b.pending,kind,record,b.state[kind][record.id]);b.state[kind][record.id]=record;}});
+  }
+ }catch(error){calendarError=error.message;}
+ finally{syncing=false;render();if(box.github&&!syncError&&!box.conflicts.length&&Object.keys(box.pending).length)setTimeout(sync,500);}
+}
+const feedURL=f=>new URL('calendars/'+f.shareToken+'.ics',location.href.split('#')[0]).href;
+async function publishCalendars(){
+ for(const feed of Object.values(box.state.feeds||{})){
+  if(!feed.shareToken)continue;
+  const content=feed.deleted?null:calendarICS(box.state,feed),digest=content?Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(content))),v=>v.toString(16).padStart(2,'0')).join(''):'deleted';
+  if(box.publishedFeeds?.[feed.id]===digest)continue;
+  await backup().publishCalendar(feed.shareToken,content);await updateBox(b=>{b.publishedFeeds||={};b.publishedFeeds[feed.id]=digest;});
+ }
 }
 async function checkServer(){
  try{const r=await api('status');server=r;serverChecked=true;await updateBox(b=>{b.serverConfigured=r.configured;});}
  catch{server={configured:!!box.serverConfigured};}
 }
 function loginForm(){
- dialog('Connect backup','<form>'+field('Private repository','repository',box.github?.repository||'FrederriceH/BrunacciConcretingData','text','required autocomplete="off"')+field('Access key','token','','password','required autocomplete="off"')+formEnd('Connect'));
- onForm(async data=>{
-  const config={repository:data.get('repository').trim(),token:data.get('token').trim()},store=new GitHubBackup(config),result=await store.connect();config.branch=result.branch;
-  await updateBox(b=>{b.github=config;b.email=result.account;b.usingLocal=true;});await checkServer();await sync();
- });
+ dialog('Unlock backup','<form>'+field('App password','password','','password','required autocomplete="current-password"')+formEnd('Unlock'));
+ onForm(async data=>{const response=await fetch('./backup-connection.json');if(!response.ok)throw Error('Backup connection is unavailable.');const config=await unlockConnection(data.get('password'),await response.json());const result=await new GitHubBackup(config).connect();config.branch=result.branch;await updateBox(b=>{b.github=config;b.email=result.account;b.usingLocal=true;});await checkServer();await sync();});
 }
 async function fileBlob(id){
  let blob=await read('blobs',id);
@@ -204,10 +243,9 @@ async function requests(id){
  dialog('Work requests',(googleCalendar?.connected?'':'<button class="secondary" data-action="connect-calendar">Connect Calendar</button>')+(crew.length?crew.map(c=>{
   const i=invites.filter(i=>i.contractorId===c.id).sort((a,b)=>b.createdAt.localeCompare(a.createdAt))[0],queued=Object.values(box.outbox).some(o=>o.eventId===id&&o.contractorId===c.id);
   return '<div class="card"><h3>'+esc(c.name)+'</h3><span class="badge '+(i?invitationStatus(i,e,box.state.jobs[e.jobId]):'pending')+'">'+esc(queued?'Queued':i?invitationStatus(i,e,box.state.jobs[e.jobId]).replaceAll('-',' '):'Not requested')+'</span>'+(queued?'<div class="actions"><button class="danger" data-action="cancel-request" data-id="'+Object.values(box.outbox).find(o=>o.eventId===id&&o.contractorId===c.id).id+'">Cancel queued request</button></div>':'')+'<div class="actions"><button '+(queued?'disabled':'')+' data-action="request-email" data-event="'+id+'" data-person="'+c.id+'">Send invite</button></div></div>';
- }).join(''):'<p>Add contractors to this booking first.</p>'));
+ }).join(''):'<p>Add contractors to this day first.</p>'));
 }
 async function requestWork(eventId,contractorId,email){
- if(!box.email){loginForm();return;}
  if(email&&!(getSettings().googleClientId||publicConfig.googleClientId))throw Error('Set up Google Calendar under Calendar options first.');
  if(email&&!box.state.contractors[contractorId]?.email)throw Error('Add this contractor’s email address first.');
  const existing=Object.values(box.outbox).find(o=>o.eventId===eventId&&o.contractorId===contractorId);
@@ -222,15 +260,20 @@ async function requestWork(eventId,contractorId,email){
 }
 function calendarSettings(){
  const s=getSettings();
- dialog('Calendar options','<form>'+field('Name on calendar','displayName',s.displayName,'text','required')+field('Event title','titleTemplate',s.titleTemplate,'text','required')+'<small>Available: {person}, {job}, {type}</small>'+check('Include location','shareLocation',s.shareLocation)+check('Include crew names','shareCrew',s.shareCrew)+check('Include job notes','shareNotes',s.shareNotes)+'<label>Include bookings</label>'+['prep','pour','other'].map(t=>check(t[0].toUpperCase()+t.slice(1),'eventTypes',s.eventTypes.includes(t),t)).join('')+'<details><summary>Limit to selected jobs</summary>'+live(box.state,'jobs').map(j=>check(j.title,'jobIds',(s.jobIds||[]).includes(j.id),j.id)).join('')+'<small>None selected means all jobs.</small></details><details><summary>Calendar connection</summary>'+field('Google client ID','googleClientId',s.googleClientId||publicConfig.googleClientId||'')+'</details>'+formEnd('Save'));
+ dialog('Calendar options','<form>'+field('Name on calendar','displayName',s.displayName,'text','required')+field('Event title','titleTemplate',s.titleTemplate,'text','required')+'<small>Available: {person}, {job}, {type}</small>'+check('Include location','shareLocation',s.shareLocation)+check('Include crew names','shareCrew',s.shareCrew)+check('Include job notes','shareNotes',s.shareNotes)+'<label>Include days</label>'+['excavate','prep','pour','other'].map(t=>check(t[0].toUpperCase()+t.slice(1),'eventTypes',s.eventTypes.includes(t),t)).join('')+'<details><summary>Limit to selected jobs</summary>'+live(box.state,'jobs').map(j=>check(j.title,'jobIds',(s.jobIds||[]).includes(j.id),j.id)).join('')+'<small>None selected means all jobs.</small></details><details><summary>Calendar connection</summary>'+field('Google client ID','googleClientId',s.googleClientId||publicConfig.googleClientId||'')+'</details>'+formEnd('Save'));
  onForm(data=>save('settings',{...s,googleClientId:data.get('googleClientId')||s.googleClientId||'',displayName:data.get('displayName'),titleTemplate:data.get('titleTemplate'),shareLocation:data.has('shareLocation'),shareCrew:data.has('shareCrew'),shareNotes:data.has('shareNotes'),eventTypes:data.getAll('eventTypes'),jobIds:data.getAll('jobIds')}));
 }
 async function feeds(){
- dialog('Share work calendar','<button data-action="create-feed">+ Share</button>'+live(box.state,'feeds').map(f=>'<div class="card row between"><div><h3>'+esc(f.name)+'</h3><small>'+esc(f.email)+'</small></div><div class="actions"><button class="secondary" data-action="update-feed" data-id="'+f.id+'">Apply options</button><button class="danger" data-action="revoke-feed" data-id="'+f.id+'">Remove</button></div></div>').join(''));
+ dialog('Share work calendar','<button data-action="create-feed">+ Calendar link</button>'+live(box.state,'feeds').filter(f=>f.shareToken).map(f=>'<div class="card"><h3>'+esc(f.name)+'</h3><p class="muted">'+(box.publishedFeeds?.[f.id]?'Ready · calendar apps refresh periodically':'Waiting to publish')+'</p><div class="actions"><button class="secondary" data-action="feed-link" data-id="'+f.id+'">Open link</button><button class="ghost" data-action="update-feed" data-id="'+f.id+'">Apply options</button><button class="danger" data-action="revoke-feed" data-id="'+f.id+'">Remove</button></div></div>').join(''));
+}
+function showFeed(id){
+ const f=box.state.feeds[id],url=feedURL(f),webcal=url.replace(/^https?:/,'webcal:');
+ dialog(f.name,'<p>Anyone with this link can view the shared details.</p><div class="actions"><a class="button" href="'+esc(webcal)+'">Add to iPhone Calendar</a><button class="secondary" data-action="copy" data-text="'+esc(url)+'">Copy link</button><button class="ghost" data-action="share-feed" data-id="'+f.id+'">Share</button></div><p style="margin-top:18px">Google Calendar: on a computer, use Other calendars → From URL.</p><div class="link-box">'+esc(url)+'</div>');
 }
 async function createFeed(){
- dialog('Share work calendar','<form>'+field('Name','name','Work calendar','text','required')+field('Recipient email','email','','email','required')+'<p class="muted">Uses your saved calendar options.</p>'+formEnd('Save'));
- onForm(async data=>{await save('feeds',{...getSettings(),id:uid(),name:data.get('name'),email:data.get('email'),remote:{}});toast(googleCalendar?.connected?'Calendar sharing saved.':'Saved. Connect Calendar to send.');});
+ if(!box.github){loginForm();return;}
+ dialog('Share work calendar','<form>'+field('Name','name','Sam - Work','text','required')+formEnd('Create link'));
+ onForm(async data=>{const f={...getSettings(),id:uid(),name:data.get('name'),shareToken:uid().replaceAll('-','')+uid().replaceAll('-','')};await save('feeds',f);await sync();if(syncError)throw Error(syncError);toast('Calendar saved. Open its link after publishing finishes.');setTimeout(()=>showFeed(f.id),0);});
 }
 function conflicts(){
  dialog('Conflicting edits',box.conflicts.map(c=>{
@@ -291,19 +334,24 @@ async function action(name,el){
  if(name==='open-job'){view='job';jobId=id;jobTab='details';render();return;}
  if(name==='new-contractor')return contractorForm();
  if(name==='edit-contractor')return contractorForm(id);
- if(name==='new-event')return eventForm();
+ if(name==='new-event')return dayPlanner([selected]);
+ if(name==='select-days'){selectingDays=true;selectedDays.clear();render();return;}
+ if(name==='cancel-selection'){selectingDays=false;selectedDays.clear();render();return;}
+ if(name==='plan-days')return dayPlanner([...selectedDays]);
+ if(name==='plan-single-day')return dayPlanner([selected],true);
+ if(name==='lookup-address'){const j=box.state.jobs[jobId],match=strongAddress(j.address,await addressSearch.search(j.address));if(match){await save('jobs',{...j,...match,addressPending:false});toast('Address and pin updated.');}else {jobForm(jobId);toast('Choose a matching address.');}return;}
  if(name==='edit-event')return eventForm(id);
- if(name==='cancel-event'){if(confirm('Cancel this booking?')){await save('events',{...box.state.events[id],deleted:true});modal.close();}return;}
+ if(name==='cancel-event'){if(confirm('Cancel this day?')){await save('events',{...box.state.events[id],deleted:true});modal.close();}return;}
  if(name==='archive-contractor'){if(confirm('Archive this contractor?')){await save('contractors',{...box.state.contractors[id],deleted:true});modal.close();}return;}
  if(name==='new-expense')return expenseForm();
  if(name==='edit-expense')return expenseForm(id);
  if(name==='delete-expense'){if(confirm('Delete this expense?')){await save('expenses',{...box.state.expenses[id],deleted:true});modal.close();}return;}
  if(name==='today'){selected=today();month=selected.slice(0,7);render();return;}
- if(name==='prev-month'||name==='next-month'){const [y,m]=month.split('-').map(Number),d=new Date(y,m-1+(name==='next-month'?1:-1),1,12);month=d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0');render();return;}
+ if(name==='prev-month'||name==='next-month'){changeMonth(name==='next-month'?1:-1);return;}
  if(name==='cancel-request'){await updateBox(b=>delete b.outbox[id]);modal.close();render();return;}
  if(name==='login')return loginForm();
  if(name==='sync'){
-  if(!box.email)return loginForm();
+  if(!box.github)return loginForm();
   await checkServer();await sync();
   if(syncError){dialog('Sync','<p>'+esc(syncError)+'</p>'+(/backup|access|key/i.test(syncError)?'<button data-action="login">Reconnect backup</button>':''));}
   else if(!navigator.onLine)toast('Offline. Changes are saved on this phone.');
@@ -318,11 +366,13 @@ async function action(name,el){
  }
  if(name==='requests')return requests(id);
  if(name==='request-email'||name==='request-link')return requestWork(el.dataset.event,el.dataset.person,name==='request-email');
- if(name==='connect-calendar'){await googleCalendar.connect();calendarError='';modal.close();await sync();toast('Calendar connected.');return;}
+ if(name==='connect-calendar'){if(!(getSettings().googleClientId||publicConfig.googleClientId)){calendarSettings();return;}await googleCalendar.connect();calendarError='';modal.close();await sync();toast('Calendar connected.');return;}
  if(name==='calendar-settings')return calendarSettings();
  if(name==='feeds')return feeds();
  if(name==='create-feed')return createFeed();
- if(name==='update-feed'){const old=box.state.feeds[id];await save('feeds',{...old,...getSettings(),id:old.id,email:old.email,name:old.name,remote:old.remote});toast('Calendar options updated.');return;}
+ if(name==='feed-link')return showFeed(id);
+ if(name==='share-feed'){const f=box.state.feeds[id];if(navigator.share)await navigator.share({title:f.name,url:feedURL(f)});else showFeed(id);return;}
+ if(name==='update-feed'){const old=box.state.feeds[id];await save('feeds',{...old,...getSettings(),id:old.id,email:old.email,name:old.name,shareToken:old.shareToken,remote:old.remote});toast('Calendar options updated.');return;}
  if(name==='revoke-feed'){if(confirm('Stop sharing this calendar?')){await save('feeds',{...box.state.feeds[id],deleted:true});await feeds();}return;}
  if(name==='export-calendar'){download('Brunacci-work.ics',calendarICS(box.state,getSettings()),'text/calendar');return;}
  if(name==='copy'){try{await navigator.clipboard.writeText(el.dataset.text);toast('Copied.');}catch{dialog('Copy link','<textarea readonly>'+esc(el.dataset.text)+'</textarea>');}return;}
@@ -350,12 +400,15 @@ document.addEventListener('click',async e=>{
  const el=e.target.closest('[data-action],[data-view],[data-day],[data-tab]');if(!el)return;
  try{
   if(el.dataset.view){view=el.dataset.view;render();return;}
-  if(el.dataset.day){selected=el.dataset.day;render();return;}
+  if(el.dataset.day){if(Date.now()<suppressDayClickUntil)return;selected=el.dataset.day;if(selectingDays){if(selectedDays.has(selected))selectedDays.delete(selected);else selectedDays.add(selected);render();}else{render();if(!calendarEvents(selected).length)dialog(dateLabel(selected),'<div class="actions"><button data-action="plan-single-day">+ New job</button><button class="secondary" data-action="new-event">Use existing job</button></div>');else $('.schedule-list')?.scrollIntoView({behavior:'smooth',block:'nearest'});}return;}
   if(el.dataset.tab){jobTab=el.dataset.tab;render();return;}
   if(el.tagName==='BUTTON'&&el.type!=='submit'&&el.closest('form'))e.preventDefault();
   await action(el.dataset.action,el);
  }catch(error){toast(error.message);}
 });
+document.addEventListener('touchstart',e=>{if(e.target.closest('.calendar')&&e.touches.length===1)swipeStart={x:e.touches[0].clientX,y:e.touches[0].clientY};else swipeStart=null;},{passive:true});
+document.addEventListener('touchend',e=>{if(!swipeStart)return;const dx=e.changedTouches[0].clientX-swipeStart.x,dy=e.changedTouches[0].clientY-swipeStart.y;swipeStart=null;if(Math.abs(dx)>55&&Math.abs(dx)>Math.abs(dy)*1.4){suppressDayClickUntil=Date.now()+500;changeMonth(dx<0?1:-1);}},{passive:true});
+document.addEventListener('touchcancel',()=>swipeStart=null,{passive:true});
 document.addEventListener('change',e=>{
  if(e.target.id==='job-filter'){statusFilter=e.target.value;render();}
  if(e.target.id==='gallery-filter'){galleryFilter=e.target.value;render();}
@@ -363,7 +416,7 @@ document.addEventListener('change',e=>{
 document.addEventListener('input',e=>{
  if(e.target.id==='job-search'){const pos=e.target.selectionStart;filter=e.target.value;render();$('#job-search').focus();$('#job-search').setSelectionRange(pos,pos);}
 });
-window.addEventListener('online',()=>{void checkServer().then(sync);render();});
+window.addEventListener('online',()=>{void checkServer().then(sync);void resolveAddresses();render();});
 window.addEventListener('offline',render);
 document.addEventListener('visibilitychange',()=>{if(!document.hidden)void checkServer().then(sync);});
 setInterval(()=>{if(!document.hidden)void sync();},60000);
@@ -374,7 +427,7 @@ async function start(){
  try{const r=await fetch('./config.json',{cache:'no-store',signal:AbortSignal.timeout(3000)});const c=await r.json();publicConfig=c;await updateBox(b=>{b.publicConfig=c;});}catch{publicConfig=box.publicConfig||{};}
  await checkServer();
  if(server.configured&&!box.email){try{const me=await api('me');await updateBox(b=>{b.email=me.email;b.usingLocal=true;});}catch{}}
- render();void sync();
+ render();void sync();void resolveAddresses();
  if('serviceWorker' in navigator){
   const registration=await navigator.serviceWorker.register('./sw.js');
   registration.addEventListener('updatefound',()=>{const worker=registration.installing;worker?.addEventListener('statechange',()=>{if(worker.state==='installed'&&navigator.serviceWorker.controller)toast('App update ready. Close and reopen when finished.');});});

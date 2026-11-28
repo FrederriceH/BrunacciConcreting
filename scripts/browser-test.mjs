@@ -3,6 +3,14 @@ import {spawn} from 'node:child_process';
 import {mkdir} from 'node:fs/promises';
 import {chromium,webkit} from 'playwright';
 import sharp from 'sharp';
+const bytes=x=>Buffer.from(x).toString('base64');
+const fixturePassword='test-app-password';
+const salt=crypto.getRandomValues(new Uint8Array(16)),iv=crypto.getRandomValues(new Uint8Array(12));
+const material=await crypto.subtle.importKey('raw',new TextEncoder().encode(fixturePassword),'PBKDF2',false,['deriveKey']);
+const key=await crypto.subtle.deriveKey({name:'PBKDF2',hash:'SHA-256',salt,iterations:310000},material,{name:'AES-GCM',length:256},false,['encrypt']);
+const encrypted=await crypto.subtle.encrypt({name:'AES-GCM',iv,additionalData:new TextEncoder().encode('Brunacci backup v1')},key,new TextEncoder().encode(JSON.stringify({repository:'Fred/PrivateBackup',token:'test-key',branch:'main'})));
+const fixtureConnection={version:1,iterations:310000,salt:bytes(salt),iv:bytes(iv),ciphertext:bytes(encrypted)};
+async function attachConnection(target){await target.addInitScript(payload=>{const native=window.fetch.bind(window);window.fetch=(input,options)=>String(typeof input==='string'?input:input.url).includes('backup-connection.json')?Promise.resolve(new Response(JSON.stringify(payload),{headers:{'Content-Type':'application/json'}})):native(input,options);},fixtureConnection);await target.route('https://photon.komoot.io/**',route=>route.fulfill({json:{features:[]}}));}
 const fixturePNG=await sharp({create:{width:20,height:20,channels:3,background:'#999999'}}).png().toBuffer();
 let server;
 async function startServer(){server=spawn(process.execPath,['scripts/serve.mjs'],{stdio:['ignore','pipe','inherit']});await new Promise((resolve,reject)=>{server.stdout.once('data',resolve);server.once('error',reject);});}
@@ -11,6 +19,7 @@ await mkdir('screenshots',{recursive:true});
 try{
  for(const [name,engine] of [['chromium',chromium],['webkit',webkit]]){
   const browser=await engine.launch(),context=await browser.newContext({viewport:{width:390,height:844},isMobile:true,hasTouch:true}),page=await context.newPage(),errors=[];
+  await attachConnection(context);
   page.on('pageerror',error=>errors.push(error.message));
   page.on('console',message=>{if(/^(APP:|FILE:)/.test(message.text()))console.log(name+' '+message.text());});
   page.setDefaultTimeout(15000);page.setDefaultNavigationTimeout(15000);
@@ -34,8 +43,27 @@ try{
   await page.locator('[data-tab="bookings"]').click();
   await page.locator('[data-action="new-event"]').click();
   await page.locator('[name="contractorIds"]').check();
-  await page.getByRole('button',{name:'Save booking',exact:true}).click();await page.locator('#modal').waitFor({state:'hidden'});
+  await page.getByRole('button',{name:'Save days',exact:true}).click();await page.locator('#modal').waitFor({state:'hidden'});
   assert.match(await page.locator('main').innerText(),/Pat Worker/);
+  // Select dates directly in the month calendar, across a month boundary.
+  await page.locator('[data-action="select-days"]').click();
+  const firstDate=await page.locator('.day:not(.dim)').first().getAttribute('data-day');
+  await page.locator('[data-day="'+firstDate+'"]').click();
+  await page.locator('[data-action="next-month"]').click();
+  const secondDate=await page.locator('.day:not(.dim)').first().getAttribute('data-day');
+  await page.locator('[data-day="'+secondDate+'"]').click();
+  assert.match(await page.locator('.selection-bar').innerText(),/2 days selected/);
+  await page.getByRole('button',{name:'Continue',exact:true}).click();
+  await page.locator('[name="type-0"]').selectOption('excavate');
+  await page.locator('[name="type-1"]').selectOption('pour');
+  await page.locator('[name="contractorIds"]').check();
+  await page.getByRole('button',{name:'Save days',exact:true}).click();await page.locator('#modal').waitFor({state:'hidden'});
+  // Swiping changes month without selecting a day.
+  const beforeMonth=await page.locator('.toolbar h2').innerText();
+  await page.locator('.calendar').dispatchEvent('touchstart',{touches:[{identifier:0,clientX:300,clientY:250}]});
+  await page.locator('.calendar').dispatchEvent('touchend',{changedTouches:[{identifier:0,clientX:100,clientY:260}]});
+  assert.notEqual(await page.locator('.toolbar h2').innerText(),beforeMonth);
+  await page.locator('[data-view="jobs"]').click();await page.locator('[data-action="open-job"]').click();
   await page.locator('[data-tab="expenses"]').click();await page.locator('[data-action="new-expense"]').click();
   await page.locator('[name="title"]').fill('Pat labour');await page.locator('[name="amount"]').fill('450');
   await page.getByRole('button',{name:'Save',exact:true}).click();await page.locator('#modal').waitFor({state:'hidden'});
@@ -101,18 +129,28 @@ try{
    });
   };
   await attachBackup(context,page);
-  await page.locator('[data-view="more"]').click();await page.locator('[data-action="login"]').click();
-  await page.locator('[name="repository"]').fill('Fred/PrivateBackup');await page.locator('[name="token"]').fill('test-key');
-  await page.getByRole('button',{name:'Connect',exact:true}).click();await page.locator('#modal').waitFor({state:'hidden'});
+  await page.locator('[data-view="more"]').click();await page.locator('[data-action="login"]').first().click();
+  await page.locator('[name="password"]').fill(fixturePassword);
+  await page.getByRole('button',{name:'Unlock',exact:true}).click();await page.locator('#modal').waitFor({state:'hidden'});
   await page.getByRole('button',{name:'Backed up',exact:true}).waitFor();
+  // Sharing uses a subscription file; no Google client ID or token form.
+  await page.locator('[data-action="feeds"]').click();await page.locator('[data-action="create-feed"]').click();
+  await page.getByRole('button',{name:'Create link',exact:true}).click();
+  await page.waitForFunction(()=>document.querySelector('.link-box')?.textContent.includes('.ics'));
+  await page.waitForTimeout(600);
+  assert.ok([...backupFiles.keys()].some(k=>/^public\/calendars\/[a-f0-9]{64}\.ics$/.test(k)));
+  const calendarFile=[...backupFiles].find(([k])=>k.startsWith('public/calendars/'))[1];
+  const ics=Buffer.from(calendarFile.content,'base64').toString();assert.match(ics,/Sam - Work/);assert.doesNotMatch(ics,/Test driveway|Pat Worker|Edited with no reception/);
+  await page.locator('[data-action="close"]').click();
   assert.ok(backupFiles.has('backup/state.json'));assert.ok([...backupFiles.keys()].some(k=>k.startsWith('photos/')));
   const restored=await browser.newContext({viewport:{width:390,height:844},isMobile:true,hasTouch:true});
+  await attachConnection(restored);
   await attachBackup(restored);
   const fresh=await restored.newPage();fresh.setDefaultTimeout(15000);
   await fresh.goto('http://127.0.0.1:4173',{waitUntil:'domcontentloaded'});
   await fresh.getByRole('button',{name:'Connect backup',exact:true}).click();
-  await fresh.locator('[name="repository"]').fill('Fred/PrivateBackup');await fresh.locator('[name="token"]').fill('test-key');
-  await fresh.getByRole('button',{name:'Connect',exact:true}).click();await fresh.locator('#modal').waitFor({state:'hidden'});
+  await fresh.locator('[name="password"]').fill(fixturePassword);
+  await fresh.getByRole('button',{name:'Unlock',exact:true}).click();await fresh.locator('#modal').waitFor({state:'hidden'});
   await fresh.locator('[data-view="jobs"]').click();await fresh.locator('[data-action="open-job"]').click();
   assert.match(await fresh.locator('main').innerText(),/Edited with no reception/);
   await fresh.locator('[data-tab="photos"]').click();await fresh.waitForFunction(()=>document.querySelector('[data-file]')?.naturalWidth>0,undefined,{timeout:15000});

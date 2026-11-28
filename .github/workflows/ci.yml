@@ -2,6 +2,7 @@ name: App checks
 on:
   push:
     branches: [main]
+    paths-ignore: ['backup/**', 'photos/**']
   pull_request:
 permissions:
   contents: read
