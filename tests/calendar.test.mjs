@@ -39,10 +39,10 @@ test('wife calendar address update preserves acceptance and suppresses another i
  let changes=await client.synchronize(s);s.feeds.f=changes[0].record;const id=s.feeds.f.remote.e.googleId;remote.get(id).attendees[0].responseStatus='accepted';s.jobs.j.address='Updated address';changes=await client.synchronize(s);
  const patch=calls.filter(c=>c.method==='PATCH').at(-1),body=JSON.parse(patch.body);assert.ok(patch.url.endsWith('sendUpdates=none'));assert.equal(body.attendees,undefined);assert.equal(body.start,undefined);assert.equal(remote.get(id).attendees[0].responseStatus,'accepted');assert.equal(calls.filter(c=>c.method==='POST').length,1);
 });
-test('remembered Google session survives app restart but expires honestly',()=>{
+test('saved session survives restarts and only an actual Google rejection signs it out',async()=>{
  const oldLocal=globalThis.localStorage,oldSession=globalThis.sessionStorage;const store=()=>{const map=new Map();return {getItem:k=>map.get(k)||null,setItem:(k,v)=>map.set(k,v),removeItem:k=>map.delete(k)}};
  globalThis.localStorage=store();globalThis.sessionStorage=store();try{
  const a=new GoogleCalendar(()=>'client');a.token='test-token';a.expires=Date.now()+3600000;a.remember();const b=new GoogleCalendar(()=>'client');b.restore();assert.equal(b.connected,true);assert.equal(b.token,'test-token');
- const wrong=new GoogleCalendar(()=>'other-client');wrong.restore();assert.equal(wrong.connected,false);a.expires=Date.now()-1000;a.remember();const expired=new GoogleCalendar(()=>'client');expired.restore();assert.equal(expired.connected,false);assert.equal(expired.remembered,true);
+ const wrong=new GoogleCalendar(()=>'other-client');wrong.restore();assert.equal(wrong.connected,false);a.expires=Date.now()-1000;a.remember();const expired=new GoogleCalendar(()=>'client',async()=>Response.json({error:{message:'Invalid credentials'}},{status:401}));expired.restore();assert.equal(expired.connected,true);await assert.rejects(expired.call('?maxResults=1'),/Reconnect/);assert.equal(expired.connected,false);assert.equal(expired.remembered,true);
  }finally{globalThis.localStorage=oldLocal;globalThis.sessionStorage=oldSession;}
 });

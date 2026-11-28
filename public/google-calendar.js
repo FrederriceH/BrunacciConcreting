@@ -18,9 +18,9 @@ export function sharedPayload(event,job,profile,people){
 async function eventID(text){return 'b'+Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(text))),x=>x.toString(16).padStart(2,'0')).join('');}
 export class GoogleCalendar{
  constructor(clientId,fetcher=(...args)=>fetch(...args)){this.clientId=clientId;this.fetcher=fetcher;this.token='';this.expires=0;}
- get connected(){return !!this.token&&Date.now()<this.expires;}
+ get connected(){return !!this.token;}
  get remembered(){try{return !!localStorage.getItem('brunacci-calendar-connected');}catch{return false;}}
- restore(){try{localStorage.removeItem('brunacci-calendar-bridge');}catch{}try{const s=JSON.parse(localStorage.getItem('brunacci-calendar-session')||sessionStorage.getItem('brunacci-calendar-session')||'null');if(s?.client===this.clientId()&&typeof s.token==='string'&&s.token&&Number.isFinite(s.expires)&&s.expires>Date.now()){this.token=s.token;this.expires=s.expires;this.remember();}else if(s){localStorage.removeItem('brunacci-calendar-session');sessionStorage.removeItem('brunacci-calendar-session');}}catch{}}
+ restore(){try{localStorage.removeItem('brunacci-calendar-bridge');}catch{}try{const s=JSON.parse(localStorage.getItem('brunacci-calendar-session')||sessionStorage.getItem('brunacci-calendar-session')||'null');if(s?.client===this.clientId()&&typeof s.token==='string'&&s.token&&Number.isFinite(s.expires)){this.token=s.token;this.expires=s.expires;this.remember();}else if(s){localStorage.removeItem('brunacci-calendar-session');sessionStorage.removeItem('brunacci-calendar-session');}}catch{}}
  remember(){try{localStorage.setItem('brunacci-calendar-session',JSON.stringify({client:this.clientId(),token:this.token,expires:this.expires}));localStorage.setItem('brunacci-calendar-connected','1');}catch{}}
  forget(){this.token='';this.expires=0;try{sessionStorage.removeItem('brunacci-calendar-session');localStorage.removeItem('brunacci-calendar-session');localStorage.removeItem('brunacci-calendar-connected');localStorage.removeItem('brunacci-calendar-bridge');}catch{}}
  connect(){
