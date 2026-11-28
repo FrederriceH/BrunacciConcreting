@@ -3,7 +3,7 @@ import {spawn} from 'node:child_process';
 import {mkdir,readFile,writeFile} from 'node:fs/promises';
 import {chromium,webkit} from 'playwright';
 import sharp from 'sharp';
-async function attachConnection(target){await target.route('https://portal.spatial.nsw.gov.au/**',route=>route.fulfill({headers:{'Access-Control-Allow-Origin':'*'},json:{features:[]}}));await target.route('https://mapsq.six.nsw.gov.au/**',route=>route.fulfill({headers:{'Access-Control-Allow-Origin':'*'},json:{addressResult:{addresses:[]}}}));await target.route('https://photon.komoot.io/**',route=>route.fulfill({headers:{'Access-Control-Allow-Origin':'*'},json:{features:[]}}));}
+async function attachConnection(target){await target.addInitScript(()=>{const native=window.fetch.bind(window);window.fetch=(input,options)=>{const url=typeof input==='string'?input:input instanceof URL?input.href:input.url;if(/^https:\/\/(photon\.komoot\.io|portal\.spatial\.nsw\.gov\.au|mapsq\.six\.nsw\.gov\.au)\//.test(url))return Promise.resolve(new Response(JSON.stringify(url.includes('Address_Location')?{addressResult:{addresses:[]}}:{features:[]}),{headers:{'Content-Type':'application/json'}}));return native(input,options);};});await target.route('https://portal.spatial.nsw.gov.au/**',route=>route.fulfill({headers:{'Access-Control-Allow-Origin':'*'},json:{features:[]}}));await target.route('https://mapsq.six.nsw.gov.au/**',route=>route.fulfill({headers:{'Access-Control-Allow-Origin':'*'},json:{addressResult:{addresses:[]}}}));await target.route('https://photon.komoot.io/**',route=>route.fulfill({headers:{'Access-Control-Allow-Origin':'*'},json:{features:[]}}));}
 const fixturePNG=await sharp({create:{width:20,height:20,channels:3,background:'#999999'}}).png().toBuffer();
 let server;
 async function startServer(){server=spawn(process.execPath,['scripts/serve.mjs'],{stdio:['ignore','pipe','inherit']});await new Promise((resolve,reject)=>{server.stdout.once('data',resolve);server.once('error',reject);});}
@@ -104,7 +104,7 @@ try{
   const installPageFixture=()=>{
    const nativeFetch=window.fetch.bind(window);
    window.fetch=async(input,options={})=>{
-    const url=typeof input==='string'?input:input.url;
+    const url=typeof input==='string'?input:input instanceof URL?input.href:input.url;
     if(!url.startsWith('https://api.github.com/'))return nativeFetch(input,options);
     const result=await window.__githubFixture({url,method:options.method||'GET',body:options.body,headers:Object.fromEntries(new Headers(options.headers).entries())});
     const body=result.base64?Uint8Array.from(atob(result.base64),c=>c.charCodeAt(0)):result.body;
