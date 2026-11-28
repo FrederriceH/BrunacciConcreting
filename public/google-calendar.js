@@ -6,6 +6,13 @@ export function googleEventURL(event,job,people){
  if(guests.length)params.set('add',guests.join(','));
  return 'https://calendar.google.com/calendar/render?'+params;
 }
+export function contractorResponse(remote,email){
+ if(remote.status==='cancelled')return 'cancelled';
+ const match=value=>typeof value==='string'&&value.trim().toLowerCase()===String(email||'').trim().toLowerCase();
+ if(remote.organizer?.self&&match(remote.organizer.email))return 'confirmed';
+ const attendee=remote.attendees?.find(a=>match(a.email));
+ if(attendee?.self)return 'confirmed';return responseStatus(attendee?.responseStatus);
+}
 export const responseStatus=value=>({accepted:'confirmed',declined:'declined',tentative:'pending',needsAction:'pending'}[value]||'pending');
 export function requestPayload(event,job,person,id){
  return {summary:'Brunacci · '+(event.type==='excavate'?'Excavate':event.type==='pour'?'Pour':event.type==='prep'?'Prep':'Work')+' · '+job.title,location:job.address||'',start:{dateTime:localUTC(event.start),timeZone:'Australia/Sydney'},end:{dateTime:localUTC(event.end),timeZone:'Australia/Sydney'},attendees:[{email:person.email,responseStatus:'needsAction'}],guestsCanModify:false,guestsCanInviteOthers:false,guestsCanSeeOtherGuests:false,extendedProperties:{private:{brunacciKind:'request',brunacciId:id}}};
@@ -61,7 +68,7 @@ export class GoogleCalendar{
   const previous=Object.values(state.invitations||{}).filter(i=>i.eventId===event.id&&i.contractorId===person.id).sort((a,b)=>(b.createdAt||'').localeCompare(a.createdAt||''))[0];
   const remoteId=previous?.googleId||await eventID('request:'+event.id+':'+person.id);
   const result=await this.put(remoteId,requestPayload(event,job,person,data.id));
-  return {invitation:{id:previous?.id||data.id,eventId:event.id,contractorId:person.id,jobId:job.id,address:job.address||'',start:event.start,end:event.end,type:event.type,status:responseStatus(result.attendees?.find(a=>a.email?.toLowerCase()===person.email.toLowerCase())?.responseStatus),createdAt:new Date().toISOString(),personEmail:person.email,jobTitle:job.title,googleId:result.id,delivery:'sent'},link:result.htmlLink||''};
+  return {invitation:{id:previous?.id||data.id,eventId:event.id,contractorId:person.id,jobId:job.id,address:job.address||'',start:event.start,end:event.end,type:event.type,status:contractorResponse(result,person.email),createdAt:new Date().toISOString(),personEmail:person.email,jobTitle:job.title,googleId:result.id,delivery:'sent'},link:result.htmlLink||''};
  }
  async synchronize(state){
   const changes=[];this.warning='';
@@ -79,7 +86,7 @@ export class GoogleCalendar{
    }
    if(inv.status==='cancelled')continue;
    let remote;try{remote=await this.call('/'+inv.googleId);}catch(e){if(e.status===404||e.status===410){if(inv.status!=='cancelled')changes.push({kind:'invitations',record:{...inv,status:'cancelled'}});continue;}throw e;}
-   const status=remote.status==='cancelled'?'cancelled':responseStatus(remote.attendees?.find(a=>a.email?.toLowerCase()===person?.email?.toLowerCase())?.responseStatus);
+   const status=contractorResponse(remote,person?.email);
    const address=job.address||'';
    const metadata={};if(inv.address!==address)metadata.location=address;if(inv.jobTitle&&inv.jobTitle!==job.title)metadata.summary=requestPayload(event,job,person,inv.id).summary;
    if(status!=='cancelled'&&Object.keys(metadata).length)await this.call('/'+inv.googleId+'?sendUpdates=none',{method:'PATCH',body:JSON.stringify(metadata)});

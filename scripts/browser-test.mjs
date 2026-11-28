@@ -3,7 +3,7 @@ import {spawn} from 'node:child_process';
 import {mkdir,readFile,writeFile} from 'node:fs/promises';
 import {chromium,webkit} from 'playwright';
 import sharp from 'sharp';
-async function attachConnection(target){await target.addInitScript(()=>{const native=window.fetch.bind(window);window.fetch=(input,options)=>{const url=typeof input==='string'?input:input instanceof URL?input.href:input.url;if(/^https:\/\/(photon\.komoot\.io|portal\.spatial\.nsw\.gov\.au|mapsq\.six\.nsw\.gov\.au)\//.test(url))return Promise.resolve(new Response(JSON.stringify(url.includes('Address_Location')?{addressResult:{addresses:[]}}:{features:[]}),{headers:{'Content-Type':'application/json'}}));return native(input,options);};});await target.route('https://portal.spatial.nsw.gov.au/**',route=>route.fulfill({headers:{'Access-Control-Allow-Origin':'*'},json:{features:[]}}));await target.route('https://mapsq.six.nsw.gov.au/**',route=>route.fulfill({headers:{'Access-Control-Allow-Origin':'*'},json:{addressResult:{addresses:[]}}}));await target.route('https://photon.komoot.io/**',route=>route.fulfill({headers:{'Access-Control-Allow-Origin':'*'},json:{features:[]}}));}
+async function attachConnection(target){await target.route(/^https:\/\/(tile\.openstreetmap\.org|basemaps\.cartocdn\.com)\//,async route=>{try{const r=await fetch(route.request().url(),{signal:AbortSignal.timeout(12000),headers:{'User-Agent':'BrunacciConcreting/1.0 (+https://github.com/FrederriceH/BrunacciConcreting)','Referer':'https://frederriceh.github.io/BrunacciConcreting/'}});await route.fulfill({status:r.status,contentType:'image/png',headers:{'Access-Control-Allow-Origin':'*'},body:Buffer.from(await r.arrayBuffer())});}catch{await route.abort();}});await target.addInitScript(()=>{const native=window.fetch.bind(window);window.fetch=(input,options)=>{const url=typeof input==='string'?input:input instanceof URL?input.href:input.url;if(/^https:\/\/(photon\.komoot\.io|portal\.spatial\.nsw\.gov\.au|mapsq\.six\.nsw\.gov\.au)\//.test(url))return Promise.resolve(new Response(JSON.stringify(url.includes('Address_Location')?{addressResult:{addresses:[]}}:{features:[]}),{headers:{'Content-Type':'application/json'}}));return native(input,options);};});await target.route('https://portal.spatial.nsw.gov.au/**',route=>route.fulfill({headers:{'Access-Control-Allow-Origin':'*'},json:{features:[]}}));await target.route('https://mapsq.six.nsw.gov.au/**',route=>route.fulfill({headers:{'Access-Control-Allow-Origin':'*'},json:{addressResult:{addresses:[]}}}));await target.route('https://photon.komoot.io/**',route=>route.fulfill({headers:{'Access-Control-Allow-Origin':'*'},json:{features:[]}}));}
 const fixturePNG=await sharp({create:{width:20,height:20,channels:3,background:'#999999'}}).png().toBuffer();
 let server;
 async function startServer(){server=spawn(process.execPath,['scripts/serve.mjs'],{stdio:['ignore','pipe','inherit']});await new Promise((resolve,reject)=>{server.stdout.once('data',resolve);server.once('error',reject);});}
@@ -26,7 +26,7 @@ try{
   await page.locator('[data-view="crew"]').click();
   await page.locator('[data-action="new-contractor"]').first().click();
   await page.locator('[name="name"]').fill('Pat Worker');
-  await page.locator('[name="email"]').fill('pat@example.com');
+  await page.locator('[name="email"]').fill('pat@example.com');await page.locator('[name="rate"]').fill('450');
   await page.getByRole('button',{name:'Save',exact:true}).click();await page.locator('#modal').waitFor({state:'hidden'});
   await page.locator('[data-view="jobs"]').click();
   await page.locator('.page-heading [data-action="new-job"]').click();
@@ -35,6 +35,11 @@ try{
   await page.locator('[name="area"]').fill('100');await page.locator('[name="depth"]').fill('100');
   await page.locator('[name="notes"]').fill('Saved offline note');
   await page.getByRole('button',{name:'Save job',exact:true}).click();await page.locator('#modal').waitFor({state:'hidden'});
+  await page.locator('[data-action="book-concrete"]').click();
+  await page.locator('[name="supplier"]').fill('Local Concrete');await page.locator('[name="bookedTime"]').fill('2026-12-02T07:00');await page.locator('[name="concretePrice"]').fill('2200');
+  await page.getByRole('button',{name:'Save booking',exact:true}).click();await page.locator('#modal').waitFor({state:'hidden'});
+  assert.equal(await page.locator('.job-title [aria-label="Concrete booked"]').count(),1);
+  await page.locator('[data-tab="expenses"]').click();assert.match(await page.locator('main').innerText(),/\$2,200.00/);
   await page.locator('[data-tab="bookings"]').click();
   await page.locator('[data-action="new-event"]').click();
   await page.locator('[name="contractorIds"]').check();
@@ -136,6 +141,12 @@ try{
   await page.getByRole('button',{name:'Notifications',exact:true}).click();assert.match(await page.locator('main').innerText(),/Pat Worker accepted/);
   await page.getByRole('button',{name:'Mark all read',exact:true}).click();await page.locator('.notification-count').waitFor({state:'hidden'});
   for(const width of [320,390,430]){await page.setViewportSize({width,height:844});await page.locator('[data-view="calendar"]').click();assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);await page.waitForTimeout(300);await page.screenshot({path:'screenshots/'+name+'-calendar-'+width+'.png',fullPage:true});}
+  await page.evaluate(async()=>{const db=await new Promise(resolve=>{const r=indexedDB.open('brunacci-v1',1);r.onsuccess=()=>resolve(r.result);});await new Promise(resolve=>{const tx=db.transaction('kv','readwrite'),store=tx.objectStore('kv'),r=store.get('box');r.onsuccess=()=>{const box=r.result,j=Object.values(box.state.jobs).find(j=>!j.deleted);j.lat=-33.5559;j.lng=150.6643;j.addressPending=false;box.pending['jobs:'+j.id]={kind:'jobs',id:j.id,baseVersion:j.version||0,opId:crypto.randomUUID(),record:structuredClone(j)};store.put(box,'box');};tx.oncomplete=resolve;});db.close();});
+  await reload();await page.locator('[data-view="more"]').click();await page.locator('[data-view="map"]').click();
+  await page.locator('.job-pin').waitFor();assert.equal(await page.locator('.job-pin').count(),1);assert.ok((await page.locator('#job-map').boundingBox()).height>=400);
+  await page.waitForFunction(()=>document.querySelectorAll('.leaflet-tile-loaded').length>=4,undefined,{timeout:20000});await page.screenshot({path:'screenshots/'+name+'-job-map.png',fullPage:true});
+  await page.locator('.job-pin').click();await page.locator('.leaflet-popup-content button').click();
+  assert.match(await page.locator('main').innerText(),/Test driveway/);await page.screenshot({path:'screenshots/'+name+'-job-details.png',fullPage:true});
   await page.setViewportSize({width:390,height:844});await page.locator('[data-view="more"]').click();
   // Sharing uses a subscription file; no Google client ID or token form.
   await page.locator('[data-action="feeds"]').click();await page.locator('[data-action="create-feed"]').click();
@@ -162,10 +173,10 @@ try{
   console.log(name+': replacement phone restored jobs and photo from private GitHub API');
   await restored.close();
   await page.locator('[data-view="jobs"]').click();await page.locator('[data-action="open-job"]').click();await page.locator('[data-action="edit-job-current"]').click();
-  page.once('dialog',d=>d.dismiss());await page.getByRole('button',{name:'Cancel job',exact:true}).click();await page.getByRole('heading',{name:'Edit job',exact:true}).waitFor();
+  page.once('dialog',d=>d.dismiss());await page.getByText('Manage job',{exact:true}).click();await page.getByRole('button',{name:'Cancel job',exact:true}).click();await page.getByRole('heading',{name:'Edit job',exact:true}).waitFor();
   page.once('dialog',d=>d.accept());await page.getByRole('button',{name:'Cancel job',exact:true}).click();await page.locator('#modal').waitFor({state:'hidden'});
   await page.locator('[data-tab="bookings"]').click();assert.equal(await page.locator('.event-row').count(),0);
-  await page.locator('[data-action="edit-job-current"]').click();page.once('dialog',d=>d.accept());await page.getByRole('button',{name:'Delete job',exact:true}).click();await page.locator('#modal').waitFor({state:'hidden'});await page.getByRole('heading',{name:'No jobs yet',exact:true}).waitFor();
+  await page.locator('[data-action="edit-job-current"]').click();page.once('dialog',d=>d.accept());await page.getByText('Manage job',{exact:true}).click();await page.getByRole('button',{name:'Delete job',exact:true}).click();await page.locator('#modal').waitFor({state:'hidden'});await page.getByRole('heading',{name:'No jobs yet',exact:true}).waitFor();
 
   // Install an actual new worker while a form is open: retain the draft, reload on close.
   const sw=await readFile('dist/sw.js','utf8');

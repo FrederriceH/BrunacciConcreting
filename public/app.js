@@ -3,7 +3,7 @@ import {GitHubBackup} from './github-store.js';
 import {BACKUP_REPOSITORY,APP_REPOSITORY,queueMissingRecords,retireOldConnection} from './connection.js';
 import {AddressSearch,strongAddress} from './addresses.js';
 import {GoogleCalendar,googleEventURL} from './google-calendar.js';
-import {emptyState,live,DEFAULT_SETTINGS,estimateVolume,validate,queueChange,integrateSync,calendarICS,invitationStatus,jobRemovalChanges} from './domain.js';
+import {emptyState,live,DEFAULT_SETTINGS,estimateVolume,validate,queueChange,integrateSync,calendarICS,invitationStatus,jobRemovalChanges,jobCosts,jobPoint} from './domain.js';
 const $=s=>document.querySelector(s),app=$('#app'),modal=$('#modal');
 const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const uid=()=>crypto.randomUUID(),money=n=>new Intl.NumberFormat('en-AU',{style:'currency',currency:'AUD'}).format(Number(n)||0);
@@ -12,6 +12,9 @@ const dateLabel=d=>new Date(d+'T12:00:00').toLocaleDateString('en-AU',{weekday:'
 const getSettings=()=>({...DEFAULT_SETTINGS,...box.state.settings.main});
 const countPending=()=>Object.keys(box.pending).length+Object.keys(box.outbox).length+Object.keys(box.uploads).length;
 const icons={calendar:'<rect x="3" y="5" width="18" height="16" rx="2"/><path d="M7 3v4m10-4v4M3 10h18"/>',jobs:'<rect x="3" y="6" width="18" height="15" rx="2"/><path d="M8 6V3h8v3M3 12h18m-9-2v4"/>',crew:'<circle cx="9" cy="8" r="3"/><path d="M3 21v-3a6 6 0 0 1 12 0v3m2-16a3 3 0 0 1 0 6m1 3a5 5 0 0 1 3 5v2"/>',gallery:'<rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8" cy="8" r="1"/><path d="m3 17 5-5 4 4 4-6 5 7"/>',more:'<circle cx="5" cy="12" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/>'};
+const truckIcon='<svg class="truck-icon" viewBox="0 0 32 24" aria-hidden="true"><path d="M2 16h27V9l-5-5h-5v12M3 6l7-4 8 4-3 9H6zM22 5v6h7M3 16v3h2m8 0h8m7 0h2v-3"/><circle cx="9" cy="19" r="3"/><circle cx="24" cy="19" r="3"/></svg>';
+const truckBadge=j=>j.concreteBooked?'<span class="truck-badge" title="Concrete booked" aria-label="Concrete booked">'+truckIcon+'</span>':'';
+const statusLabel=j=>j.status==='booked'?'Planned':j.status;
 let publicConfig={googleClientId:''};
 let googleCalendar;
 let syncTask=null;
@@ -68,7 +71,7 @@ function render(){
  app.innerHTML='<header class="topbar"><div class="brand"><img src="./assets/logo.png" alt="Brunacci Concreting"></div><div class="top-actions"><span class="sync-status '+(syncError||!navigator.onLine?'warn':'')+'">'+esc(syncLabel())+'</span><button class="top-icon" data-action="refresh" aria-label="Refresh" title="Refresh" '+(syncing?'disabled':'')+'>'+headerIcon('refresh')+'</button><button class="top-icon" data-view="notifications" aria-label="Notifications" title="Notifications">'+headerIcon('bell')+(unreadCount()?'<span class="notification-count">'+Math.min(unreadCount(),99)+'</span>':'')+'</button></div></header><main class="workspace">'+(box.conflicts.length?'<div class="notice"><button class="secondary" data-action="conflicts">'+box.conflicts.length+' conflicting edit(s) · Review</button></div>':'')+(pages[view]||jobsPage)()+'</main>'+nav();
  for(const image of app.querySelectorAll('.brand img,.welcome img'))image.onerror=()=>{image.style.display='none';image.parentElement.append('Brunacci Concreting');};
  if(view==='gallery'||view==='job'&&jobTab==='photos')void loadThumbnails();
- if(view==='map')setTimeout(makeMap,0);
+ if(view==='map'){setTimeout(makeMap,0);if(!resolveAddresses.running)void resolveAddresses();}
 }
 function unreadCount(){return (box.notifications||[]).filter(n=>!n.read).length;}
 function collectNotifications(b){
@@ -130,24 +133,24 @@ function attachAddress(input,existing={}){
 }
 async function resolveAddresses(){
  if(!navigator.onLine||resolveAddresses.running)return;resolveAddresses.running=true;
- try{for(const job of live(box.state,'jobs').filter(j=>j.address&&(!j.lat||j.addressPending))){try{const match=strongAddress(job.address,await addressSearch.search(job.address));if(match){const current=box.state.jobs[job.id];if(current.address===job.address)await save('jobs',{...current,...match,addressPending:false});}}catch{break;}}}finally{resolveAddresses.running=false;}
+ try{for(const job of live(box.state,'jobs').filter(j=>j.address&&(!jobPoint(j)||j.addressPending))){try{const match=strongAddress(job.address,await addressSearch.search(job.address));if(match){const current=box.state.jobs[job.id];if(current.address===job.address)await save('jobs',{...current,...match,addressPending:false});}}catch{break;}}}finally{resolveAddresses.running=false;}
 }
 function jobsPage(){
  const jobs=live(box.state,'jobs').filter(j=>(statusFilter==='all'||statusFilter==='active'?!['complete','cancelled'].includes(j.status)||statusFilter==='all':j.status===statusFilter)&&[j.title,j.address,j.customer].join(' ').toLowerCase().includes(filter.toLowerCase())).sort((a,b)=>String(b.updatedAt||'').localeCompare(String(a.updatedAt||'')));
- return header('Jobs','', 'new-job','+ Job')+'<div class="toolbar"><input id="job-search" aria-label="Search jobs" placeholder="Search jobs" value="'+esc(filter)+'"><select id="job-filter" aria-label="Filter status" style="width:auto">'+[['active','Active'],['all','All jobs'],['complete','Completed'],['cancelled','Cancelled']].map(([v,t])=>'<option value="'+v+'" '+(statusFilter===v?'selected':'')+'>'+t+'</option>').join('')+'</select></div>'+(jobs.length?jobs.map(j=>'<article class="card clickable" data-action="open-job" data-id="'+j.id+'"><div class="row between"><h3>'+esc(j.title)+'</h3><span class="badge '+j.status+'">'+esc(j.status)+'</span></div><p class="muted">'+esc(j.address||'')+'</p><div class="row"><span>'+esc(j.area||0)+' m²</span><span class="muted">·</span><span>'+esc(j.volume||estimateVolume(j.area||0,j.depth||0,j.waste??10))+' m³ est.</span></div></article>').join(''):empty('No jobs yet','new-job','+ Job'));
+ return header('Jobs','', 'new-job','+ Job')+'<div class="toolbar"><input id="job-search" aria-label="Search jobs" placeholder="Search jobs" value="'+esc(filter)+'"><select id="job-filter" aria-label="Filter status" style="width:auto">'+[['active','Active'],['all','All jobs'],['complete','Completed'],['cancelled','Cancelled']].map(([v,t])=>'<option value="'+v+'" '+(statusFilter===v?'selected':'')+'>'+t+'</option>').join('')+'</select></div>'+(jobs.length?jobs.map(j=>'<article class="card clickable" data-action="open-job" data-id="'+j.id+'"><div class="row between"><h3>'+esc(j.title)+'</h3><div class="row">'+truckBadge(j)+'<span class="badge '+j.status+'">'+esc(statusLabel(j))+'</span></div></div><p class="muted">'+esc(j.address||'')+'</p><div class="row"><span>'+esc(j.area||0)+' m²</span><span class="muted">·</span><span>'+esc(j.volume||estimateVolume(j.area||0,j.depth||0,j.waste??10))+' m³ est.</span></div></article>').join(''):empty('No jobs yet','new-job','+ Job'));
 }
 function crewPage(){const crew=live(box.state,'contractors').sort((a,b)=>a.name.localeCompare(b.name));return header('Contractors','', 'new-contractor','+ Person')+(crew.length?crew.map(c=>'<article class="card"><div class="row between"><div><h3>'+esc(c.name)+'</h3><span class="muted">'+esc(c.trade||'')+'</span></div><button class="ghost" data-action="edit-contractor" data-id="'+c.id+'">Edit</button></div><div class="actions">'+(c.phone?'<a class="button secondary" href="tel:'+esc(c.phone.replace(/[^\d+]/g,''))+'">Call</a>':'')+(c.email?'<a class="button ghost" href="mailto:'+esc(c.email)+'">Email</a>':'')+'</div></article>').join(''):empty('No contractors yet','new-contractor','+ Person'));}
 
 function jobPage(){
  const j=box.state.jobs[jobId];if(!j)return empty('Job not found');
- const events=live(box.state,'events').filter(e=>e.jobId===j.id).sort((a,b)=>a.start.localeCompare(b.start)),expenses=live(box.state,'expenses').filter(e=>e.jobId===j.id),files=live(box.state,'files').filter(f=>f.jobId===j.id);
+ const events=live(box.state,'events').filter(e=>e.jobId===j.id).sort((a,b)=>a.start.localeCompare(b.start)),costs=jobCosts(box.state,j.id),expenses=costs.items,files=live(box.state,'files').filter(f=>f.jobId===j.id);
  const tabs=['details','bookings','photos','expenses'];
  let content='';
- if(jobTab==='details')content='<div class="card"><dl class="detail">'+[['Status',j.status],['Customer',j.customer],['Phone',j.phone],['Address',j.address],['Area',(j.area||0)+' m²'],['Thickness',(j.depth||0)+' mm'],['Estimate',(j.volume||estimateVolume(j.area||0,j.depth||0,j.waste??10))+' m³'],['Concrete',j.supplier],['Booked',j.concreteBooked?'Yes':'No'],['Delivery',j.bookedTime?.replace('T',' ')],['Volume',(j.bookedVolume||0)+' m³'],['Notes',j.notes]].filter(x=>x[1]!==undefined&&x[1]!=='').map(([k,v])=>'<dt>'+k+'</dt><dd>'+esc(v)+'</dd>').join('')+'</dl><div class="actions"><button class="ghost" data-action="lookup-address">Check address</button><button class="secondary" data-action="edit-job" data-id="'+j.id+'">Edit job</button>'+(j.address?'<a class="button secondary" target="_blank" rel="noopener" href="https://maps.apple.com/?q='+encodeURIComponent(j.address)+'">Directions</a>':'')+'</div></div>';
+ if(jobTab==='details')content='<div class="job-metrics"><div><small>Area</small><b>'+esc(j.area||'—')+' <small>m²</small></b></div><div><small>Concrete estimate</small><b>'+esc(j.volume||estimateVolume(j.area||0,j.depth||0,j.waste??10))+' <small>m³</small></b></div><div><small>Expenses</small><b>'+money(costs.total)+'</b></div></div><div class="card concrete-card"><div class="row between"><div><p class="eyebrow">CONCRETE DELIVERY</p><h3>'+(j.concreteBooked?esc(j.supplier||'Concrete booked'):'Ready to book?')+'</h3>'+(j.concreteBooked?'<p class="muted">'+esc(j.bookedTime?.replace('T',' ')||'Time to be arranged')+' · '+esc(j.bookedVolume||0)+' m³ · '+money(j.concretePrice)+'</p>':'')+'</div>'+truckBadge(j)+'</div><button class="'+(j.concreteBooked?'secondary':'')+'" data-action="book-concrete">'+(j.concreteBooked?'Edit concrete booking':'Book concrete')+'</button></div><div class="card"><dl class="detail">'+[['Status',statusLabel(j)],['Customer',j.customer],['Phone',j.phone],['Address',j.address],['Thickness',j.depth?j.depth+' mm':''],['Notes',j.notes]].filter(x=>x[1]!==undefined&&x[1]!=='').map(([k,v])=>'<dt>'+k+'</dt><dd>'+esc(v)+'</dd>').join('')+'</dl><div class="actions">'+(j.address?'<a class="button secondary" target="_blank" rel="noopener" href="https://maps.apple.com/?q='+encodeURIComponent(j.address)+'">Directions</a><button class="ghost" data-action="job-on-map">View on map</button>':'')+'</div></div>';
  if(jobTab==='bookings')content='<button data-action="new-event" style="margin-bottom:16px">+ Day</button>'+events.map(eventCard).join('')+(events.length?'':'<p class="muted">No days planned.</p>');
- if(jobTab==='photos')content='<div class="toolbar"><button data-action="add-file" data-category="photo">+ Photos</button><button class="secondary" data-action="add-file" data-category="invoice">+ Invoice / receipt</button><button class="ghost" data-action="cache-files">Save all offline</button></div>'+photosGrid(files);
- if(jobTab==='expenses')content='<div class="card row between"><div><small>Total expenses</small><div class="stat">'+money(expenses.reduce((n,e)=>n+Number(e.amount),0))+'</div></div><button data-action="new-expense">+ Expense</button></div>'+expenses.map(e=>'<article class="card row between"><div><h3>'+esc(e.title)+'</h3><small>'+esc(e.category)+' · '+esc(e.date)+'</small></div><div><b>'+money(e.amount)+'</b><button class="ghost" data-action="edit-expense" data-id="'+e.id+'" style="margin-left:10px">Edit</button></div></article>').join('');
- return '<button class="ghost" data-view="jobs" style="margin-bottom:15px">‹ Jobs</button>'+header(esc(j.title),esc(j.address||''),'edit-job-current','Edit')+'<div class="subnav">'+tabs.map(t=>'<button class="'+(jobTab===t?'active':'')+'" data-tab="'+t+'">'+({details:'Details',bookings:'Days',photos:'Photos & invoices',expenses:'Expenses'}[t])+'</button>').join('')+'</div>'+content;
+ if(jobTab==='photos')content='<div class="toolbar"><button data-action="add-file" data-category="photo">+ Photos</button><button class="secondary" data-action="add-file" data-category="invoice">+ Invoice / receipt</button><button class="ghost" data-action="cache-files">Download for offline</button></div><p class="photo-backup-status muted">'+(files.some(f=>box.uploads[f.id]||box.pending['files:'+f.id])?'Photos waiting to back up'+(!navigator.onLine?' · offline':''):box.github?'Photos synced to private backup':'Connect backup to protect these photos')+'</p>'+photosGrid(files);
+ if(jobTab==='expenses')content='<div class="card row between"><div><small>Total expenses</small><div class="stat">'+money(costs.total)+'</div></div><button data-action="new-expense">+ Expense</button></div>'+expenses.map(e=>'<article class="card row between"><div><h3>'+esc(e.title)+'</h3><small>'+esc(e.category)+' · '+esc(e.date)+'</small></div><div><b>'+money(e.amount)+'</b>'+(e.automatic?'<small class="automatic-cost">Included automatically</small>':'<button class="ghost" data-action="edit-expense" data-id="'+e.id+'" style="margin-left:10px">Edit</button>')+'</div></article>').join('');
+ return '<button class="ghost" data-view="jobs" style="margin-bottom:15px">‹ Jobs</button>'+'<div class="job-title">'+header(esc(j.title),esc(j.address||''),'edit-job-current','Edit')+truckBadge(j)+'</div>'+'<div class="subnav">'+tabs.map(t=>'<button class="'+(jobTab===t?'active':'')+'" data-tab="'+t+'">'+({details:'Details',bookings:'Days',photos:'Photos & invoices',expenses:'Expenses'}[t])+'</button>').join('')+'</div>'+content;
 }
 function visibleFiles(){return live(box.state,'files').filter(f=>view==='job'?f.jobId===jobId:!galleryFilter||f.jobId===galleryFilter);}
 function photoTitle(f){return box.state.jobs[f.jobId]?.title||'Unassigned job';}
@@ -185,19 +188,30 @@ async function performPhotoExport(ids){
  const entries=[];for(const f of files){const blob=await fileBlob(f.id);entries.push({folder:photoTitle(f),name:f.name,type:blob.type,blob});}
  const zip=await photoZIP(entries);download('Brunacci-photos-'+today()+'.zip',zip,'application/zip');photoSelection=null;render();toast(files.length+' photos exported.');
 }
-function mapPage(){return header('Job map','')+(!navigator.onLine?'<div class="notice">Offline. Addresses below are saved.</div>':'')+'<div id="job-map" class="map card"></div>'+live(box.state,'jobs').filter(j=>j.status!=='complete'&&j.status!=='cancelled').map(j=>'<article class="card row between"><div><h3>'+esc(j.title)+'</h3><small>'+esc(j.address)+'</small></div><button class="secondary" data-action="open-job" data-id="'+j.id+'">Job</button></article>').join('');}
-function makeMap(){
- if(!$('#job-map'))return;if(mapObject){mapObject.remove();mapObject=null;}
- if(!window.L){$('#job-map').innerHTML='<div class="empty">Map unavailable.</div>';return;}
- mapObject=L.map('job-map').setView([-33.72,150.8],10);
- L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png',{attribution:'© OpenStreetMap contributors',maxZoom:19}).addTo(mapObject);
- const bounds=[];for(const j of live(box.state,'jobs')){
-  if(j.status==='complete'||j.status==='cancelled'||j.lat===''||j.lng===''||!Number.isFinite(Number(j.lat))||!Number.isFinite(Number(j.lng)))continue;
-  const p=[Number(j.lat),Number(j.lng)];bounds.push(p);
+function mapJobs(){return live(box.state,'jobs').filter(j=>!['complete','cancelled'].includes(j.status));}
+function mapPage(){const jobs=mapJobs(),located=jobs.filter(jobPoint);return header('Job map',located.length+' of '+jobs.length+' jobs located','resolve-pins','Refresh pins')+(!navigator.onLine?'<div class="notice">Map tiles need internet. Saved job locations are kept on this phone.</div>':'')+'<div id="job-map" class="map job-map" aria-label="Job locations"></div><div class="map-job-list">'+jobs.map((j,i)=>'<article class="card row between"><div><h3><span class="map-number">'+(i+1)+'</span>'+esc(j.title)+'</h3><small>'+esc(j.address||'No address')+'</small>'+(!jobPoint(j)?'<p class="pin-missing">Address needs a suburb or pin</p>':'')+'</div><div class="actions"><button class="secondary" data-action="open-job" data-id="'+j.id+'">Job</button><button class="ghost" data-action="locate-job" data-id="'+j.id+'">'+(jobPoint(j)?'Locate':'Set pin')+'</button></div></article>').join('')+'</div>';}
+let mapFocus=null,mapBuild=0,mapSignature='';
+async function makeMap(){
+ const build=++mapBuild,container=$('#job-map');if(!container)return;
+ const signature=JSON.stringify(mapJobs().map(j=>[j.id,jobPoint(j)])),previous=mapObject&&signature===mapSignature?{center:mapObject.getCenter(),zoom:mapObject.getZoom()}:null;
+ if(mapObject){mapObject.remove();mapObject=null;}mapSignature=signature;
+ // The app module can finish loading before the deferred map script on a slow phone.
+ for(let tries=0;!window.L&&tries<40;tries++)await new Promise(r=>setTimeout(r,100));
+ if(build!==mapBuild||!container.isConnected)return;
+ if(!window.L){container.innerHTML='<div class="empty">Map could not load. <button data-action="resolve-pins">Retry</button></div>';return;}
+ const map=mapObject=L.map(container,{zoomControl:false}).setView([-33.60,150.75],10);L.control.zoom({position:'bottomright'}).addTo(map);
+ const tiles=L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png',{attribution:'© OpenStreetMap contributors',maxZoom:19,crossOrigin:true}).addTo(map);
+ let failures=0;tiles.on('tileerror',()=>{if(++failures===3){const notice=document.createElement('div');notice.className='map-error';notice.textContent='Map tiles unavailable. Job pins and directions are still saved.';container.append(notice);}});
+ const bounds=[],markers=new Map();for(const [i,j] of mapJobs().entries()){
+  const point=jobPoint(j);if(!point)continue;bounds.push(point);
   const popup=document.createElement('div'),title=document.createElement('strong'),address=document.createElement('p'),button=document.createElement('button');
-  title.textContent=j.title;address.textContent=j.address||'';button.textContent='Open job';button.onclick=()=>{jobId=j.id;view='job';jobTab='details';render();};popup.append(title,address,button);L.marker(p).addTo(mapObject).bindPopup(popup);
+  title.textContent=j.title;address.textContent=j.address||'';button.textContent='Open job';button.onclick=()=>{jobId=j.id;view='job';jobTab='details';render();};popup.append(title,address,button);
+  const marker=L.marker(point,{icon:L.divIcon({className:'job-pin',html:'<span>'+(i+1)+'</span>',iconSize:[34,42],iconAnchor:[17,42],popupAnchor:[0,-42]})}).addTo(map).bindPopup(popup);markers.set(j.id,marker);
  }
- if(bounds.length)mapObject.fitBounds(bounds,{padding:[25,25],maxZoom:14});
+ map.invalidateSize();if(previous)map.setView(previous.center,previous.zoom);else if(bounds.length)map.fitBounds(bounds,{padding:[40,40],maxZoom:15});
+ if(mapFocus&&markers.has(mapFocus)){const marker=markers.get(mapFocus);map.setView(marker.getLatLng(),16);marker.openPopup();mapFocus=null;}
+ setTimeout(()=>{if(container.isConnected&&mapObject===map)map.invalidateSize();},150);
+ 
 }
 function morePage(){
  const setting=getSettings();
@@ -206,10 +220,16 @@ function morePage(){
 function jobForm(id){
  const j=box.state.jobs[id]||{id:uid(),title:'',status:'planned',waste:10};
  const metric=(label,name,value,extra='')=>'<div>'+field(label,name,value,'number','min="0" step="0.01" '+extra)+'</div>';
- dialog(id?'Edit job':'New job','<form>'+field('Job name','title',j.title,'text','required maxlength="180"')+field('Address','address',j.address,'text','autocomplete="off" placeholder="Street address and suburb"')+'<div id="address-results"></div>'+area('Notes','notes',j.notes)+'<details '+(id?'':'open')+'><summary>Job details</summary>'+selectField('Status','status',j.status,[['planned','Planned'],['preparing','Preparing'],['booked','Pour booked'],['complete','Complete'],['cancelled','Cancelled']])+field('Customer','customer',j.customer)+field('Phone','phone',j.phone,'tel')+'<div class="grid2 form-grid">'+metric('Area (m²)','area',j.area)+metric('Thickness (mm)','depth',j.depth)+metric('Allowance (%)','waste',j.waste??10)+metric('Volume (m³) · optional','volume',j.volume)+'</div><p id="estimate" class="muted"></p></details><details><summary>Concrete delivery</summary>'+check('Concrete booked','concreteBooked',j.concreteBooked)+field('Supplier','supplier',j.supplier)+field('Delivery date & time','bookedTime',j.bookedTime,'datetime-local')+metric('Booked volume (m³)','bookedVolume',j.bookedVolume)+'</details>'+formEnd('Save job')+(id?'<div class="actions job-danger-actions">'+(j.status!=='cancelled'?'<button class="ghost" data-action="cancel-job" data-id="'+j.id+'">Cancel job</button>':'')+'<button class="danger" data-action="delete-job" data-id="'+j.id+'">Delete job</button></div>':''));
+ dialog(id?'Edit job':'New job','<form class="job-form">'+field('Job name','title',j.title,'text','required maxlength="180"')+field('Address','address',j.address,'text','autocomplete="off" placeholder="Street address and suburb"')+'<div id="address-results"></div>'+selectField('Status','status',j.status==='booked'?'planned':j.status,[['planned','Planned'],['preparing','In progress'],['complete','Complete'],['cancelled','Cancelled']])+'<div class="grid2 form-grid"><div>'+field('Customer','customer',j.customer)+'</div><div>'+field('Phone','phone',j.phone,'tel')+'</div></div><details open><summary>Measurements</summary><div class="grid2 form-grid">'+metric('Area · m²','area',j.area)+metric('Thickness · mm','depth',j.depth)+'</div><p id="estimate" class="estimate-strip"></p><details><summary>Adjust estimate</summary><div class="grid2 form-grid">'+metric('Allowance · %','waste',j.waste??10)+metric('Volume override · m³','volume',j.volume)+'</div></details></details>'+area('Notes','notes',j.notes)+formEnd('Save job')+(id?'<details class="job-danger-actions"><summary>Manage job</summary><div class="actions">'+(j.status!=='cancelled'?'<button class="ghost" data-action="cancel-job" data-id="'+j.id+'">Cancel job</button>':'')+'<button class="danger" data-action="delete-job" data-id="'+j.id+'">Delete job</button></div></details>':''));
  const address=attachAddress(modal.querySelector('[name=address]'),j);
  const update=()=>{$('#estimate').textContent='Estimate: '+estimateVolume(modal.querySelector('[name=area]').value,modal.querySelector('[name=depth]').value,modal.querySelector('[name=waste]').value)+' m³';};modal.querySelector('form').addEventListener('input',update);update();
- onForm(async data=>{const next={...j,...Object.fromEntries(data),...await address.resolve(),concreteBooked:data.has('concreteBooked')};if(next.status==='cancelled'&&j.status!=='cancelled'){if(!await removeJob(next,false))throw Error('Job cancellation was not applied.');}else await save('jobs',next);jobId=j.id;jobTab='details';view='job';render();});
+ onForm(async data=>{const next={...j,...Object.fromEntries(data),...await address.resolve()};if(next.status==='cancelled'&&j.status!=='cancelled'){if(!await removeJob(next,false))throw Error('Job cancellation was not applied.');}else await save('jobs',next);jobId=j.id;jobTab='details';view='job';render();});
+}
+function concreteForm(){
+ const j=box.state.jobs[jobId],pour=live(box.state,'events').find(e=>e.jobId===j.id&&e.type==='pour');
+ dialog('Book concrete','<form class="concrete-form"><p class="eyebrow">'+esc(j.title)+'</p>'+field('Supplier','supplier',j.supplier,'text','required')+field('Delivery date & time','bookedTime',j.bookedTime||pour?.start||'','datetime-local','required')+'<div class="grid2 form-grid"><div>'+field('Volume · m³','bookedVolume',j.bookedVolume||j.volume||estimateVolume(j.area||0,j.depth||0,j.waste??10),'number','required min="0.01" step="0.01"')+'</div><div>'+field('Total price · $','concretePrice',j.concretePrice,'number','min="0" step="0.01" placeholder="Optional"')+'</div></div><div id="concrete-total" class="estimate-strip"></div>'+formEnd('Save booking')+(j.concreteBooked?'<button class="danger" data-action="remove-concrete">Remove concrete booking</button>':''));
+ const update=()=>{const amount=modal.querySelector('[name=concretePrice]').value,volume=Number(modal.querySelector('[name=bookedVolume]').value);$('#concrete-total').textContent=amount?money(amount)+' added to expenses'+(volume?' · '+money(Number(amount)/volume)+'/m³':''):'Price can be added later';};modal.querySelector('form').addEventListener('input',update);update();
+ onForm(data=>save('jobs',{...box.state.jobs[j.id],...Object.fromEntries(data),concreteBooked:true}));
 }
 async function removeJob(job,remove){
  const count=live(box.state,'events').filter(e=>e.jobId===job.id).length;
@@ -404,9 +424,9 @@ function setPin(){
  const j=box.state.jobs[jobId];dialog('Set job pin','<div id="pin-map" class="map"></div><div class="actions"><button id="save-pin">Save pin</button></div>');
  if(!window.L){$('#pin-map').textContent='Map is unavailable.';return;}
  let point=[Number(j.lat)||-33.72,Number(j.lng)||150.8];const map=L.map('pin-map').setView(point,13),marker=L.marker(point).addTo(map);
- L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png',{attribution:'© OpenStreetMap contributors'}).addTo(map);
+ L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png',{attribution:'© OpenStreetMap contributors'}).addTo(map);
  map.on('click',e=>{point=[e.latlng.lat,e.latlng.lng];marker.setLatLng(point);});
- $('#save-pin').onclick=async()=>{try{await save('jobs',{...j,lat:point[0],lng:point[1]});map.remove();modal.close();}catch(e){toast(e.message);}};
+ $('#save-pin').onclick=async()=>{try{await save('jobs',{...box.state.jobs[j.id],lat:point[0],lng:point[1],addressPending:false});map.remove();modal.close();}catch(e){toast(e.message);}};
  setTimeout(()=>map.invalidateSize(),100);
 }
 
@@ -414,6 +434,11 @@ async function action(name,el){
  const id=el.dataset.id;
  if(name==='close')return modal.close();
  if(name==='start-local'){await updateBox(b=>b.usingLocal=true);render();return;}
+ if(name==='book-concrete')return concreteForm();
+ if(name==='remove-concrete'){if(confirm('Remove this concrete booking and its cost?')){await save('jobs',{...box.state.jobs[jobId],concreteBooked:false});modal.close();}return;}
+ if(name==='job-on-map'){mapFocus=jobId;view='map';render();return;}
+ if(name==='locate-job'){if(jobPoint(box.state.jobs[id])){mapFocus=id;render();}else{jobId=id;setPin();}return;}
+ if(name==='resolve-pins'){render();await resolveAddresses();if(view==='map')render();return;}
  if(name==='new-job')return jobForm();
  if(name==='edit-job')return jobForm(id);
  if(name==='edit-job-current')return jobForm(jobId);

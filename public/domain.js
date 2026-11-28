@@ -37,7 +37,7 @@ export function validate(kind,record){
     if(!['excavate','prep','pour','other'].includes(record.type))throw Error('Choose an event type.');
     if(!Array.isArray(record.contractorIds))throw Error('Invalid crew.');
   }
-  for(const field of ['area','depth','volume','bookedVolume','amount','rate','waste']){
+  for(const field of ['area','depth','volume','bookedVolume','amount','rate','waste','concretePrice']){
     if(record[field]!==undefined&&record[field]!==''&&(!Number.isFinite(Number(record[field]))||Number(record[field])<0))throw Error('Amounts and dimensions must be positive.');
   }
   return record;
@@ -95,4 +95,23 @@ export function jobRemovalChanges(state,job,remove=false){
  const changes=[{kind:'jobs',record:{...job,...(remove?{deleted:true}:{status:'cancelled'})}}];
  for(const kind of remove?['events','files','expenses']:['events'])for(const record of live(state,kind))if(record.jobId===job.id)changes.push({kind,record:{...record,deleted:true}});
  return changes;
+}
+
+// A contractor is costed once per job/date, even across overlapping work stages.
+export function jobCosts(state,jobId){
+ const job=state.jobs[jobId],manual=live(state,'expenses').filter(e=>e.jobId===jobId),days=new Map();
+ for(const event of live(state,'events').filter(e=>e.jobId===jobId)){
+  const start=event.start.slice(0,10),last=event.end.endsWith('T00:00')?new Date(Date.parse(event.end.slice(0,10)+'T12:00:00Z')-86400000).toISOString().slice(0,10):event.end.slice(0,10);
+  for(let date=start;date<=last;date=new Date(Date.parse(date+'T12:00:00Z')+86400000).toISOString().slice(0,10))for(const id of new Set(event.contractorIds||[])){
+   const person=state.contractors[id];if(!person)continue;
+   const key=id+':'+date;if(!days.has(key))days.set(key,{id:'crew:'+key,title:person.name,category:'Crew day rate',date,amount:Number(person.rate)||0,automatic:true});
+  }
+ }
+ const crew=[...days.values()].sort((a,b)=>a.date.localeCompare(b.date)||a.title.localeCompare(b.title));
+ const concrete=job?.concreteBooked?[{id:'concrete:'+jobId,title:job.supplier||'Concrete delivery',category:'Concrete booking',date:job.bookedTime?.slice(0,10)||'',amount:Number(job.concretePrice)||0,automatic:true}]:[];
+ const items=[...crew,...concrete,...manual];return {items,crew,concrete,total:Math.round(items.reduce((n,e)=>n+Number(e.amount||0),0)*100)/100};
+}
+export function jobPoint(job){
+ if(job.lat===null||job.lng===null||job.lat===undefined||job.lng===undefined||String(job.lat).trim()===''||String(job.lng).trim()==='')return null;
+ const lat=Number(job.lat),lng=Number(job.lng);return Number.isFinite(lat)&&Number.isFinite(lng)&&Math.abs(lat)<=90&&Math.abs(lng)<=180?[lat,lng]:null;
 }
