@@ -1,0 +1,18 @@
+import {readFileSync,writeFileSync} from 'node:fs';
+import {execFileSync,spawnSync} from 'node:child_process';
+const required=['CLOUDFLARE_API_TOKEN','CLOUDFLARE_ACCOUNT_ID','ADMIN_PASSWORD','SESSION_SECRET','BRUNACCI_ACCOUNT_EMAIL'];
+for(const key of required)if(!process.env[key])throw Error('Missing '+key);
+if(process.env.ADMIN_PASSWORD.length<12||process.env.SESSION_SECRET.length<32)throw Error('Use a password of at least 12 characters and a random session secret of at least 32.');
+if(!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(process.env.BRUNACCI_ACCOUNT_EMAIL))throw Error('Check the account email.');
+const config=JSON.parse(readFileSync('wrangler.jsonc','utf8'));
+config.vars.ACCOUNT_EMAIL=process.env.BRUNACCI_ACCOUNT_EMAIL;
+config.vars.EMAIL_FROM=process.env.BRUNACCI_EMAIL_FROM||'';
+writeFileSync('wrangler.jsonc',JSON.stringify(config,null,2));
+const run=args=>execFileSync('npx',['wrangler',...args],{stdio:'inherit',env:process.env});
+run(['deploy']);
+run(['d1','migrations','apply','brunacci','--remote']);
+const secrets={ADMIN_PASSWORD:process.env.ADMIN_PASSWORD,SESSION_SECRET:process.env.SESSION_SECRET};
+if(process.env.RESEND_API_KEY)secrets.RESEND_API_KEY=process.env.RESEND_API_KEY;
+const result=spawnSync('npx',['wrangler','secret','bulk'],{input:JSON.stringify(secrets),stdio:['pipe','inherit','inherit'],env:process.env});
+if(result.status!==0)throw Error('Setting account secrets failed. Check the deployment log.');
+console.log('Cloud setup complete. Open the Worker URL above and sign in with your configured account.');

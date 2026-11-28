@@ -11,6 +11,23 @@ https://frederriceh.github.io/BrunacciConcreting/
 This version saves data on the current phone only. **Sign in** is enabled after deploying the backend on Cloudflare, at its own URL. This first release uses same-origin API cookies; a GitHub Pages frontend is not linked to a separate API domain.
 
 ## 2. Full cloud version
+
+### Deploy from GitHub (no local computer needed)
+Create a Cloudflare account with Workers, D1 and R2 enabled. In this GitHub repository's Settings → Secrets and variables → Actions, add these **repository secrets**:
+
+| Secret | Value |
+|---|---|
+| `CLOUDFLARE_API_TOKEN` | A Cloudflare API token scoped to this account with Workers Scripts Edit, D1 Edit, Workers R2 Storage Edit, and Account Settings Read for provisioning |
+| `CLOUDFLARE_ACCOUNT_ID` | Your Cloudflare account ID |
+| `APP_PASSWORD` | Chosen account password, 12+ characters |
+| `APP_SESSION_SECRET` | Random secret, 32+ characters; keep the same value across updates |
+| `RESEND_API_KEY` | Optional email provider key |
+
+Enter secrets in GitHub, not in chat or source files. Review any Cloudflare billing requirements before enabling R2.
+
+Then go to Actions → **Publish cloud app** → **Run workflow**, enter the account email and optional verified email sender, and run it. It provisions the database and photo bucket, applies the schema, deploys the app and sets its secrets. The log gives the app's Worker URL. The cloud deployment is manual so it will not run before you configure credentials.
+
+### Or deploy from a computer
 Use a Cloudflare account with Workers, D1 and R2. R2 availability or usage may require billing setup; review Cloudflare's current plans before enabling it.
 
 On a computer, with Node 24 and this repository cloned:

@@ -40,9 +40,10 @@ try{
   const chooser=page.waitForEvent('filechooser');await page.locator('[data-action="add-file"][data-category="photo"]').click();
   await (await chooser).setFiles({name:'site.png',mimeType:'image/png',buffer:fixturePNG});
   await page.getByText('site.png',{exact:false}).first().waitFor();
-  await page.evaluate(async()=>{await navigator.serviceWorker.ready;});
+  console.log(name+': saved booking, expense and photo; waiting for offline cache');
+  await page.evaluate(async()=>{await Promise.race([navigator.serviceWorker.ready,new Promise((_,reject)=>setTimeout(()=>reject(Error('Service worker did not become ready')),10000))]);});
   await page.reload();await page.locator('[data-view="jobs"]').waitFor();
-  await context.setOffline(true);await page.reload();
+  console.log(name+': switching offline');await context.setOffline(true);await page.reload();
   await page.locator('[data-view="jobs"]').click();
   await page.getByRole('heading',{name:'Test driveway',exact:true}).waitFor();
   await page.locator('[data-action="open-job"]').click();

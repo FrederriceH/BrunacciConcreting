@@ -253,7 +253,7 @@ async function importBackup(){
    if(!confirm('Import these jobs and settings? Matching records will be replaced on this phone.'))return;
    for(const [id,url] of Object.entries(data.blobs||{})){
     if(!data.state.files?.[id]||!/^data:(image\/(jpeg|png|webp|heic)|application\/pdf);base64,/.test(url))throw Error('Invalid backup file.');
-    const blob=await (await fetch(url)).blob();if(blob.size>8388608)throw Error('A file exceeds 8 MB.');await write('blobs',id,blob);
+    const parts=url.split(','),bytes=Uint8Array.from(atob(parts[1]),c=>c.charCodeAt(0)),blob=new Blob([bytes],{type:parts[0].slice(5).split(';')[0]});if(blob.size>8388608)throw Error('A file exceeds 8 MB.');await write('blobs',id,blob);
    }
    await updateBox(b=>{
     for(const kind of Object.keys(emptyState()))for(const record of Object.values(data.state[kind]||{})){b.pending=queueChange(b.pending,kind,record,b.state[kind][record.id]);b.state[kind][record.id]=record;}
