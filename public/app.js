@@ -13,6 +13,9 @@ const countPending=()=>Object.keys(box.pending).length+Object.keys(box.outbox).l
 const icons={calendar:'<rect x="3" y="5" width="18" height="16" rx="2"/><path d="M7 3v4m10-4v4M3 10h18"/>',jobs:'<rect x="3" y="6" width="18" height="15" rx="2"/><path d="M8 6V3h8v3M3 12h18m-9-2v4"/>',crew:'<circle cx="9" cy="8" r="3"/><path d="M3 21v-3a6 6 0 0 1 12 0v3m2-16a3 3 0 0 1 0 6m1 3a5 5 0 0 1 3 5v2"/>',gallery:'<rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8" cy="8" r="1"/><path d="m3 17 5-5 4 4 4-6 5 7"/>',more:'<circle cx="5" cy="12" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/>'};
 let publicConfig={googleClientId:''};
 let googleCalendar;
+let syncTask=null;
+const headerIcons={refresh:'<path d="M20 11a8 8 0 1 0-2 6"/><path d="M20 4v7h-7"/>',bell:'<path d="M18 8a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9M10 21h4"/>'};
+const headerIcon=name=>'<svg viewBox="0 0 24 24" aria-hidden="true">'+headerIcons[name]+'</svg>';
 const addressSearch=new AddressSearch();
 let selectingDays=true,selectedDays=new Set(),swipeStart=null,suppressDayClickUntil=0,monthMotion=0,photoSelection=null;
 let db,box,view='calendar',jobId=null,jobTab='details',selected=today(),month=selected.slice(0,7),filter='',statusFilter='active',galleryFilter='',syncing=false,server={configured:false},syncError='',calendarError='',mapObject,photoURLs=new Map(),serverChecked=false;
@@ -56,25 +59,40 @@ function nav(){return '<nav class="nav" aria-label="Main">'+Object.entries({cale
 function render(){
  if(!box)return;
  if(!box.usingLocal&&!box.email){app.innerHTML='<main class="welcome"><img src="./assets/logo.png" alt="Brunacci Concreting"><h1>Brunacci Concreting</h1><div class="card"><button class="full" data-action="login">Connect backup</button><button class="ghost full" style="margin-top:12px" data-action="start-local">Use on this phone</button></div></main>';return;}
- const pages={calendar:calendarPage,jobs:jobsPage,crew:crewPage,gallery:galleryPage,job:jobPage,more:morePage,map:mapPage};
- app.innerHTML='<header class="topbar"><div class="brand"><img src="./assets/logo.png" alt="Brunacci Concreting"></div><button class="sync-button '+(syncError||!navigator.onLine?'warn':'')+'" data-action="sync">'+esc(syncLabel())+'</button></header><main class="workspace">'+(box.conflicts.length?'<div class="notice"><button class="secondary" data-action="conflicts">'+box.conflicts.length+' conflicting edit(s) · Review</button></div>':'')+(pages[view]||jobsPage)()+'</main>'+nav();
+ const pages={calendar:calendarPage,jobs:jobsPage,crew:crewPage,gallery:galleryPage,job:jobPage,more:morePage,map:mapPage,notifications:notificationsPage};
+ app.innerHTML='<header class="topbar"><div class="brand"><img src="./assets/logo.png" alt="Brunacci Concreting"></div><div class="top-actions"><span class="sync-status '+(syncError||!navigator.onLine?'warn':'')+'">'+esc(syncLabel())+'</span><button class="top-icon" data-action="refresh" aria-label="Refresh" title="Refresh" '+(syncing?'disabled':'')+'>'+headerIcon('refresh')+'</button><button class="top-icon" data-view="notifications" aria-label="Notifications" title="Notifications">'+headerIcon('bell')+(unreadCount()?'<span class="notification-count">'+Math.min(unreadCount(),99)+'</span>':'')+'</button></div></header><main class="workspace">'+(box.conflicts.length?'<div class="notice"><button class="secondary" data-action="conflicts">'+box.conflicts.length+' conflicting edit(s) · Review</button></div>':'')+(pages[view]||jobsPage)()+'</main>'+nav();
  for(const image of app.querySelectorAll('.brand img,.welcome img'))image.onerror=()=>{image.style.display='none';image.parentElement.append('Brunacci Concreting');};
  if(view==='gallery'||view==='job'&&jobTab==='photos')void loadThumbnails();
  if(view==='map')setTimeout(makeMap,0);
 }
+function unreadCount(){return (box.notifications||[]).filter(n=>!n.read).length;}
+function collectNotifications(b){
+ b.responseSeen||={};b.notifications||=[];
+ for(const i of Object.values(b.state.invitations||{})){
+  const previous=b.responseSeen[i.id];b.responseSeen[i.id]=i.status;
+  if(previous===i.status||!['confirmed','declined'].includes(i.status))continue;
+  const event=b.state.events[i.eventId],job=b.state.jobs[i.jobId||event?.jobId],person=b.state.contractors[i.contractorId];
+  b.notifications.unshift({id:uid(),eventId:i.eventId,jobId:job?.id,person:person?.name||'Contractor',job:job?.title||'Job',date:event?.start?.slice(0,10)||i.start?.slice(0,10)||'',status:i.status,at:new Date().toISOString(),read:false});
+ }
+ b.notifications=b.notifications.slice(0,200);
+}
+function notificationsPage(){
+ const items=box.notifications||[];
+ return header('Notifications','Contractor responses','read-notifications','Mark all read')+(items.length?items.map(n=>'<article class="card notification '+(!n.read?'unread':'')+'"><div class="row between"><span class="badge '+n.status+'">'+(n.status==='confirmed'?'Accepted':'Declined')+'</span><small>'+esc(new Date(n.at).toLocaleString('en-AU',{dateStyle:'short',timeStyle:'short'}))+'</small></div><h3>'+esc(n.person)+' '+(n.status==='confirmed'?'accepted':'declined')+'</h3><p class="muted">'+esc(n.job)+(n.date?' · '+esc(dateLabel(n.date)):'')+'</p>'+(n.jobId?'<button class="secondary" data-action="open-job" data-id="'+esc(n.jobId)+'">View job</button>':'')+'</article>').join(''):'<div class="card empty"><h2>No notifications yet</h2><p>Contractor responses will appear here after refreshing.</p></div>');
+}
 function eventCard(event){
  const job=box.state.jobs[event.jobId],invites=Object.values(box.state.invitations||{}).filter(i=>i.eventId===event.id),crew=(event.contractorIds||[]).map(id=>box.state.contractors[id]?.name).filter(Boolean);
  const confirmed=invites.filter(i=>invitationStatus(i,event,job)==='confirmed').map(i=>i.contractorId);
- return '<article class="card event-row '+event.type+'"><div class="row between"><div><p class="event-time">'+esc(event.start.slice(11))+'–'+esc(event.end.slice(11))+' · '+esc(event.type)+'</p><h3>'+esc(job?.title||'Job')+'</h3></div><button class="ghost" data-action="edit-event" data-id="'+event.id+'">Edit</button></div><p class="muted">'+esc(job?.address||'')+'</p><div class="row">'+crew.map(n=>'<span class="badge">'+esc(n)+'</span>').join('')+'</div><div class="actions"><button class="secondary" data-action="open-job" data-id="'+event.jobId+'">Job</button><a class="button ghost" href="'+esc(googleEventURL(event,job,box.state.contractors))+'" target="_blank" rel="noopener noreferrer">Google Calendar</a><button class="ghost" data-action="requests" data-id="'+event.id+'">Crew · '+new Set(confirmed).size+'/'+crew.length+' confirmed</button></div></article>';
+ return '<article class="card event-row '+event.type+'"><div class="row between"><div><p class="event-time">'+esc(event.start.slice(11))+'–'+esc(event.end.slice(11))+' · '+esc(event.type)+'</p><h3>'+esc(job?.title||'Job')+'</h3></div><button class="ghost" data-action="edit-event" data-id="'+event.id+'">Edit</button></div><p class="muted">'+esc(job?.address||'')+'</p><div class="row">'+crew.map(n=>'<span class="badge">'+esc(n)+'</span>').join('')+'</div><div class="actions"><button class="secondary" data-action="open-job" data-id="'+event.jobId+'">Job</button>'+(!googleCalendar?.connected?'<a class="button ghost" href="'+esc(googleEventURL(event,job,box.state.contractors))+'" target="_blank" rel="noopener noreferrer">Google Calendar</a>':'')+'<button class="ghost" data-action="requests" data-id="'+event.id+'">Crew · '+new Set(confirmed).size+'/'+crew.length+' confirmed</button></div></article>';
 }
 function calendarEvents(day){return live(box.state,'events').filter(e=>{const j=box.state.jobs[e.jobId];return j&&!j.deleted&&j.status!=='cancelled'&&e.start.slice(0,10)<=day&&e.end.slice(0,10)>=day;}).sort((a,b)=>a.start.localeCompare(b.start));}
 function changeMonth(delta){const [y,m]=month.split('-').map(Number),d=new Date(y,m-1+delta,1,12);month=d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0');selected=month+'-01';monthMotion=delta;render();monthMotion=0;}
 function calendarPage(){
  const [year,mo]=month.split('-').map(Number),first=new Date(year,mo-1,1,12),offset=(first.getDay()+6)%7;
- const days=Array.from({length:42},(_,i)=>{const d=new Date(year,mo-1,i-offset+1,12),key=[d.getFullYear(),String(d.getMonth()+1).padStart(2,'0'),String(d.getDate()).padStart(2,'0')].join('-'),es=calendarEvents(key),active=selectingDays?selectedDays.has(key):key===selected;return '<button class="day '+(key.slice(0,7)!==month?'dim ':'')+(key===today()?'today ':'')+(active?'selected':'')+'" data-day="'+key+'" aria-pressed="'+active+'" aria-label="'+esc(dateLabel(key))+'"><span class="dayno">'+d.getDate()+'</span>'+es.slice(0,3).map(e=>'<span class="cal-event '+e.type+'">'+esc(box.state.jobs[e.jobId]?.title)+'</span>').join('')+(es.length>3?'<small>+'+(es.length-3)+'</small>':'')+'</button>';}).join('');
+ const days=Array.from({length:42},(_,i)=>{const d=new Date(year,mo-1,i-offset+1,12),key=[d.getFullYear(),String(d.getMonth()+1).padStart(2,'0'),String(d.getDate()).padStart(2,'0')].join('-'),es=calendarEvents(key),active=selectingDays?selectedDays.has(key):key===selected;return '<button class="day '+(key.slice(0,7)!==month?'dim ':'')+(key===today()?'today ':'')+(active?'selected':'')+'" data-day="'+key+'" aria-pressed="'+active+'" aria-label="'+esc(dateLabel(key))+'"><span class="dayno">'+d.getDate()+'</span>'+es.slice(0,2).map(e=>'<span class="cal-event '+e.type+'" title="'+esc(box.state.jobs[e.jobId]?.title)+'">'+esc(box.state.jobs[e.jobId]?.title)+'</span>').join('')+(es.length>2?'<small>+'+(es.length-2)+'</small>':'')+'</button>';}).join('');
  const previewDays=selectedDays.size?[...selectedDays].sort():[selected];
  const preview=previewDays.map(day=>{const events=calendarEvents(day);return '<section class="schedule-list"><div class="row between"><h2>'+esc(dateLabel(day))+'</h2><button class="ghost" data-action="new-event" data-date="'+day+'">+ Day</button></div>'+events.map(eventCard).join('')+(events.length?'':'<p class="muted">No jobs scheduled</p>')+'</section>';}).join('');
- return header('Calendar','','cancel-selection','Clear selection')+'<div class="toolbar row between calendar-toolbar"><button class="ghost" data-action="prev-month" aria-label="Previous month">‹</button><h2 style="margin:0">'+first.toLocaleDateString('en-AU',{month:'long',year:'numeric'})+'</h2><button class="ghost" data-action="next-month" aria-label="Next month">›</button><button class="secondary" data-action="today">Today</button></div><div class="calendar"><div class="weekdays">'+['MON','TUE','WED','THU','FRI','SAT','SUN'].map(d=>'<span>'+d+'</span>').join('')+'</div><div class="days '+(monthMotion>0?'slide-next':monthMotion<0?'slide-prev':'')+'">'+days+'</div></div><div class="selection-bar"><b>'+selectedDays.size+' '+(selectedDays.size===1?'day':'days')+' selected</b><button data-action="plan-days" '+(!selectedDays.size?'disabled':'')+'>Continue</button></div>'+preview;
+ return header('Calendar','','cancel-selection','Clear selection')+'<div class="toolbar row between calendar-toolbar"><button class="ghost" data-action="prev-month" aria-label="Previous month">‹</button><h2 style="margin:0">'+first.toLocaleDateString('en-AU',{month:'long',year:'numeric'})+'</h2><button class="ghost" data-action="next-month" aria-label="Next month">›</button><button class="secondary" data-action="today">Today</button></div><div class="calendar"><div class="weekdays">'+['MON','TUE','WED','THU','FRI','SAT','SUN'].map(d=>'<span>'+d+'</span>').join('')+'</div><div class="days '+(monthMotion>0?'slide-next':monthMotion<0?'slide-prev':'')+'">'+days+'</div></div><div class="selection-bar"><b>'+selectedDays.size+' '+(selectedDays.size===1?'day':'days')+' selected</b><button data-action="plan-days" '+(!selectedDays.size?'disabled':'')+' aria-label="Continue">Assign days</button></div>'+preview;
 }
 function dayPlanner(dates=[selected],forceNew=false){
  dates=[...dates].sort();const jobs=live(box.state,'jobs').filter(j=>!['cancelled','complete'].includes(j.status));
@@ -92,7 +110,7 @@ function dayPlanner(dates=[selected],forceNew=false){
 }
 function attachAddress(input,existing={}){
  const results=$('#address-results');let picked=existing.address===input.value&&existing.lat!==''&&existing.lat!=null?{address:existing.address,lat:existing.lat,lng:existing.lng,addressVerified:existing.addressVerified}:null,timer,request=0;
- input.oninput=()=>{picked=null;clearTimeout(timer);const n=++request;if(input.value.trim().length<5){results.innerHTML='';return;}timer=setTimeout(async()=>{try{const query=input.value.trim(),items=await addressSearch.search(query);if(n!==request||!input.isConnected)return;results.innerHTML=items.map((p,i)=>'<button type="button" class="address-option" data-address-index="'+i+'">'+esc(p.address)+'</button>').join('')+(items.length?'<small>© OpenStreetMap contributors</small>':'');results.querySelectorAll('button').forEach((button,i)=>button.onclick=()=>{picked=items[i];input.value=picked.address;results.innerHTML='';});}catch{results.innerHTML='';}},700);};
+ input.oninput=()=>{picked=null;clearTimeout(timer);const n=++request;if(input.value.trim().length<5){results.innerHTML='';return;}timer=setTimeout(async()=>{try{const query=input.value.trim(),items=await addressSearch.search(query);if(n!==request||!input.isConnected)return;results.innerHTML=items.map((p,i)=>'<button type="button" class="address-option" data-address-index="'+i+'">'+esc(p.address)+'</button>').join('')+(items.length?'<small>'+esc(items[0].source||'© OpenStreetMap contributors')+'</small>':'<small>No exact address found. Your typed address will be kept; add the suburb or postcode to refine.</small>');results.querySelectorAll('button').forEach((button,i)=>button.onclick=()=>{picked=items[i];input.value=picked.address;results.innerHTML='';});}catch{results.innerHTML='';}},700);};
  return {async resolve(){clearTimeout(timer);request++;const value=input.value.trim();if(!value)return {address:'',lat:'',lng:'',addressPending:false,addressVerified:false};if(picked)return {...picked,addressPending:false};try{const candidates=await addressSearch.search(value),match=strongAddress(value,candidates);if(match)return {...match,addressPending:false};}catch{}return {address:value,lat:'',lng:'',addressPending:true,addressVerified:false};}};
 }
 async function resolveAddresses(){
@@ -194,8 +212,8 @@ function expenseForm(id){
  onForm(data=>save('expenses',{...e,...Object.fromEntries(data)}));
 }
 
-async function sync(){
- if(syncing||!navigator.onLine)return;
+function sync(){if(syncTask)return syncTask;if(!navigator.onLine)return Promise.resolve();syncTask=runSync().finally(()=>{syncTask=null;});return syncTask;}
+async function runSync(){
  syncing=true;syncError='';render();
  try{
   if(box.github){
@@ -206,7 +224,7 @@ async function sync(){
    }
    const snapshot=structuredClone(box.pending),changes=Object.values(snapshot).slice(0,150);
    const result=changes.length?await backup().sync(changes):{...await backup().readState(),accepted:[],conflicts:[]};
-   await updateBox(b=>{Object.assign(b,integrateSync(b.state,b.pending,snapshot,result));b.lastSync=new Date().toISOString();});
+   await updateBox(b=>{Object.assign(b,integrateSync(b.state,b.pending,snapshot,result));b.lastSync=new Date().toISOString();collectNotifications(b);});
    if(!box.conflicts.length&&!Object.keys(box.pending).length){try{await publishCalendars();calendarError='';}catch(error){calendarError='Calendar publishing: '+error.message;}}
   }
  }catch(error){syncError=error.status===401?'Reconnect backup to resume syncing.':error.message;}
@@ -216,11 +234,11 @@ async function sync(){
     const result=await googleCalendar.invite(request,box.state);
     await updateBox(b=>{delete b.outbox[request.id];b.links[request.id]=result.link;const record=result.invitation;b.pending=queueChange(b.pending,'invitations',record,b.state.invitations[record.id]);b.state.invitations[record.id]=record;});
    }
-   const updates=await googleCalendar.synchronize(box.state);if(updates.length)await updateBox(b=>{for(const {kind,record} of updates){b.pending=queueChange(b.pending,kind,record,b.state[kind][record.id]);b.state[kind][record.id]=record;}});
+   const updates=await googleCalendar.synchronize(box.state);if(updates.length)await updateBox(b=>{for(const {kind,record} of updates){b.pending=queueChange(b.pending,kind,record,b.state[kind][record.id]);b.state[kind][record.id]=record;}collectNotifications(b);});
   calendarError=googleCalendar.warning||'';
    }else if(googleCalendar?.remembered){calendarError='Google Calendar needs reconnecting. Invitations will send after reconnecting.';}
  }catch(error){calendarError=error.message;}
- finally{syncing=false;render();if(box.github&&!syncError&&!box.conflicts.length&&Object.keys(box.pending).length)setTimeout(sync,500);}
+ finally{await updateBox(b=>collectNotifications(b)).catch(()=>{});syncing=false;render();if(box.github&&!syncError&&!box.conflicts.length&&Object.keys(box.pending).length)setTimeout(sync,500);}
 }
 const feedURL=f=>new URL('calendars/'+f.shareToken+'.ics',location.href.split('#')[0]).href;
 async function publishCalendars(){
@@ -379,7 +397,7 @@ async function action(name,el){
  if(name==='cancel-selection'){selectingDays=true;selectedDays.clear();render();return;}
  if(name==='plan-days')return dayPlanner([...selectedDays]);
  if(name==='plan-single-day')return dayPlanner([selected],true);
- if(name==='lookup-address'){const j=box.state.jobs[jobId],match=strongAddress(j.address,await addressSearch.search(j.address));if(match){await save('jobs',{...j,...match,addressPending:false});toast('Address and pin updated.');}else {jobForm(jobId);toast('Choose a matching address.');}return;}
+ if(name==='lookup-address'){const j=box.state.jobs[jobId],match=strongAddress(j.address,await addressSearch.search(j.address));if(match){await save('jobs',{...j,...match,addressPending:false});toast('Address and pin updated.');}else {jobForm(jobId);toast('No exact match yet. Add a suburb or postcode, or keep the full typed address.');}return;}
  if(name==='edit-event')return eventForm(id);
  if(name==='cancel-event'){if(confirm('Cancel this day?')){await save('events',{...box.state.events[id],deleted:true});modal.close();}return;}
  if(name==='archive-contractor'){if(confirm('Archive this contractor?')){await save('contractors',{...box.state.contractors[id],deleted:true});modal.close();}return;}
@@ -390,12 +408,14 @@ async function action(name,el){
  if(name==='prev-month'||name==='next-month'){changeMonth(name==='next-month'?1:-1);return;}
  if(name==='cancel-request'){await updateBox(b=>delete b.outbox[id]);modal.close();render();return;}
  if(name==='login')return loginForm();
+ if(name==='read-notifications'){await updateBox(b=>{for(const n of b.notifications||[])n.read=true;});render();return;}
+ if(name==='refresh'){if(!navigator.onLine){toast('Offline · changes saved on this phone.');return;}await checkServer();await sync();if(syncError||calendarError)toast(syncError||calendarError);else toast('Refreshed.');return;}
  if(name==='sync'){
   if(!box.github)return loginForm();
   await checkServer();await sync();
   if(syncError){dialog('Sync','<p>'+esc(syncError)+'</p>'+(/backup|access|key/i.test(syncError)?'<button data-action="login">Reconnect backup</button>':''));}
   else if(!navigator.onLine)toast('Offline. Changes are saved on this phone.');
-  else toast(countPending()?'Changes still pending.':'Synced.');
+  else if(calendarError)toast(calendarError);else toast(countPending()?'Changes still pending.':'Synced.');
   return;
  }
  if(name==='add-file')return chooseFiles(el.dataset.category);
@@ -471,10 +491,11 @@ document.addEventListener('input',e=>{
 window.addEventListener('online',()=>{void checkServer().then(sync);void resolveAddresses();render();});
 window.addEventListener('offline',render);
 document.addEventListener('visibilitychange',()=>{if(!document.hidden)void checkServer().then(sync);});
-setInterval(()=>{if(!document.hidden)void sync();},60000);
+setInterval(()=>{if(!document.hidden&&googleCalendar?.connected)void sync();},30000);
+setInterval(()=>{if(!document.hidden&&!googleCalendar?.connected)void sync();},60000);
 async function start(){
  db=await openDB();box=await read('kv','box')||{state:emptyState(),pending:{},uploads:{},outbox:{},links:{},conflicts:[],email:'',usingLocal:false,lastSync:null};
- retireOldConnection(box);
+ retireOldConnection(box);collectNotifications(box);
  googleCalendar=new GoogleCalendar(()=>publicConfig.googleClientId||getSettings().googleClientId);
  await write('kv','box',box);render();
  try{const r=await fetch('./config.json',{cache:'no-store',signal:AbortSignal.timeout(3000)});const c=await r.json();publicConfig=c;await updateBox(b=>{b.publicConfig=c;});}catch{publicConfig=box.publicConfig||{};}

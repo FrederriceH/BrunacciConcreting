@@ -20,9 +20,9 @@ export class GoogleCalendar{
  constructor(clientId,fetcher=(...args)=>fetch(...args)){this.clientId=clientId;this.fetcher=fetcher;this.token='';this.expires=0;}
  get connected(){return !!this.bridge||!!this.token&&Date.now()<this.expires;}
  get remembered(){try{return !!this.bridge||!!localStorage.getItem('brunacci-calendar-connected');}catch{return false;}}
- restore(){try{const b=JSON.parse(localStorage.getItem('brunacci-calendar-bridge')||'null');if(b&&/^https:\/\/script\.google\.com\/macros\/s\/[A-Za-z0-9_-]+\/exec$/.test(b.url)&&/^[a-f0-9]{64}$/.test(b.key))this.bridge=b;}catch{}try{const s=JSON.parse(sessionStorage.getItem('brunacci-calendar-session')||'null');if(s?.client===this.clientId()&&s.expires>Date.now()){this.token=s.token;this.expires=s.expires;}}catch{}}
- remember(){try{sessionStorage.setItem('brunacci-calendar-session',JSON.stringify({client:this.clientId(),token:this.token,expires:this.expires}));localStorage.setItem('brunacci-calendar-connected','1');}catch{}}
- forget(){this.bridge=null;this.token='';this.expires=0;try{sessionStorage.removeItem('brunacci-calendar-session');localStorage.removeItem('brunacci-calendar-connected');localStorage.removeItem('brunacci-calendar-bridge');}catch{}}
+ restore(){try{const b=JSON.parse(localStorage.getItem('brunacci-calendar-bridge')||'null');if(b&&/^https:\/\/script\.google\.com\/macros\/s\/[A-Za-z0-9_-]+\/exec$/.test(b.url)&&/^[a-f0-9]{64}$/.test(b.key))this.bridge=b;}catch{}try{const s=JSON.parse(localStorage.getItem('brunacci-calendar-session')||sessionStorage.getItem('brunacci-calendar-session')||'null');if(s?.client===this.clientId()&&s.expires>Date.now()){this.token=s.token;this.expires=s.expires;this.remember();}else if(s){localStorage.removeItem('brunacci-calendar-session');sessionStorage.removeItem('brunacci-calendar-session');}}catch{}}
+ remember(){try{localStorage.setItem('brunacci-calendar-session',JSON.stringify({client:this.clientId(),token:this.token,expires:this.expires}));localStorage.setItem('brunacci-calendar-connected','1');}catch{}}
+ forget(){this.bridge=null;this.token='';this.expires=0;try{sessionStorage.removeItem('brunacci-calendar-session');localStorage.removeItem('brunacci-calendar-session');localStorage.removeItem('brunacci-calendar-connected');localStorage.removeItem('brunacci-calendar-bridge');}catch{}}
  connect(){
   if(!this.clientId())return Promise.reject(Error('Set a Google Calendar client ID under Calendar options first.'));
   if(!window.google?.accounts?.oauth2)return Promise.reject(Error('Calendar sign-in is loading. Try again.'));
@@ -47,7 +47,7 @@ export class GoogleCalendar{
   if(this.bridge)return this.bridgeCall(this.bridge,path,options);
   if(!this.connected)throw Error('Connect Google Calendar first.');
   const response=await this.fetcher('https://www.googleapis.com/calendar/v3/calendars/primary/events'+path,{...options,signal:AbortSignal.timeout(30000),headers:{Authorization:'Bearer '+this.token,'Content-Type':'application/json'}});
-  if(response.status===401){this.token='';try{sessionStorage.removeItem('brunacci-calendar-session');}catch{}throw Error('Reconnect Google Calendar.');}
+  if(response.status===401){this.token='';try{sessionStorage.removeItem('brunacci-calendar-session');localStorage.removeItem('brunacci-calendar-session');}catch{}throw Error('Reconnect Google Calendar.');}
   if(!response.ok){let error;try{error=(await response.json()).error?.message;}catch{}throw Object.assign(Error(error||'Calendar could not update.'),{status:response.status});}
   return response.status===204?{}:response.json();
  }
@@ -84,7 +84,9 @@ export class GoogleCalendar{
    if(inv.status==='cancelled')continue;
    let remote;try{remote=await this.call('/'+inv.googleId);}catch(e){if(e.status===404||e.status===410){if(inv.status!=='cancelled')changes.push({kind:'invitations',record:{...inv,status:'cancelled'}});continue;}throw e;}
    const status=remote.status==='cancelled'?'cancelled':responseStatus(remote.attendees?.find(a=>a.email?.toLowerCase()===person?.email?.toLowerCase())?.responseStatus);
-   if(status!==inv.status)changes.push({kind:'invitations',record:{...inv,status}});
+   const address=job.address||'';
+   if(status!=='cancelled'&&inv.address!==address&&!this.bridge)await this.call('/'+inv.googleId+'?sendUpdates=none',{method:'PATCH',body:JSON.stringify({location:address})});
+   if(status!==inv.status||inv.address!==address)changes.push({kind:'invitations',record:{...inv,status,address}});
   }
   const known=new Map(Object.values(state.invitations||{}).map(i=>[i.eventId+':'+i.contractorId,i]));
   for(const event of Object.values(state.events||{})){

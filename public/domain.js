@@ -46,7 +46,7 @@ export function changedSchedule(a,b){return !a||!b||a.start!==b.start||a.end!==b
 export function invitationStatus(invite,event,job){
   if(!event||event.deleted||!job||job.deleted||job.status==='cancelled')return 'cancelled';
   if(!(event.contractorIds||[]).includes(invite.contractorId))return 'cancelled';
-  if((invite.type&&invite.type!==event.type)||invite.start!==event.start||invite.end!==event.end||invite.jobId!==event.jobId||invite.address!==(job.address||''))return 'needs-reconfirmation';
+  if((invite.type&&invite.type!==event.type)||invite.start!==event.start||invite.end!==event.end||invite.jobId!==event.jobId)return 'needs-reconfirmation';
   return invite.status;
 }
 export function icsEscape(value){return String(value??'').replace(/\\/g,'\\\\').replace(/\r?\n/g,'\\n').replace(/;/g,'\\;').replace(/,/g,'\\,').replace(/\r/g,'');}

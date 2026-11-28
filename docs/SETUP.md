@@ -37,3 +37,5 @@ Configure the OAuth web application Client ID in public/config.json (googleClien
 See [Calendar bridge](CALENDAR-BRIDGE.md) for an alternative to OAuth and manual no-setup calendar links.
 
 The app now includes its registered OAuth client ID in public/config.json. End users do not enter an ID or client secret. Go to More > Sign in with Google, grant Calendar access, and reconnect when Google expires the short-lived access token. Add permitted accounts under Google Auth Platform > Audience > Test users if the project is still in Testing.
+
+Phone UX: refresh and notifications are available in the top bar. Contractor responses are checked every 30 seconds while the app is open and Google is connected; notification history is stored locally. OAuth access tokens are cached locally until expiry and are never included in backups. Google still requires a user gesture for a new token once it expires. Address-only edits preserve invitations and patch Google without guest emails (Google may not propagate silent updates to guest calendars). NSW address-point lookup is attempted before OpenStreetMap and never substitutes a road-only match for a numbered address.

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {strongAddress} from '../public/addresses.js';
+import {strongAddress,streetQuery,nswAddressResults} from '../public/addresses.js';
 import {queueMissingRecords,retireOldConnection,BACKUP_REPOSITORY} from '../public/connection.js';
 import {emptyState,validate,calendarICS} from '../public/domain.js';
 import {GitHubBackup} from '../public/github-store.js';
@@ -29,3 +29,5 @@ test('subscription publishing skips identical content and revokes by deleting th
  });
  const token='a'.repeat(64);await store.publishCalendar(token,'BEGIN:VCALENDAR');await store.publishCalendar(token,'BEGIN:VCALENDAR');assert.equal(writes,1);await store.publishCalendar(token,null);assert.equal(file,null);assert.equal(writes,2);await store.publishCalendar(token,null);assert.equal(writes,2);
 });
+
+test('NSW fallback validates number and street, rejects nearby house numbers',()=>{assert.deepEqual(streetQuery('1128 Grose Vale Rd'),{house:'1128',street:'grose vale road',locality:''});const result=nswAddressResults('1128 Grose Vale Rd',{features:[{attributes:{address:'1128 GROSE VALE ROAD GROSE VALE NSW'},geometry:{x:150.6,y:-33.5}},{attributes:{address:'1126 GROSE VALE ROAD GROSE VALE NSW'},geometry:{x:150.7,y:-33.5}}]});assert.equal(result.length,1);assert.equal(result[0].house,'1128');assert.equal(result[0].addressVerified,true);});
