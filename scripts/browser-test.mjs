@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import {spawn} from 'node:child_process';
-import {mkdir} from 'node:fs/promises';
+import {mkdir,readFile,writeFile} from 'node:fs/promises';
 import {chromium,webkit} from 'playwright';
 import sharp from 'sharp';
 async function attachConnection(target){await target.route('https://portal.spatial.nsw.gov.au/**',route=>route.fulfill({headers:{'Access-Control-Allow-Origin':'*'},json:{features:[]}}));await target.route('https://mapsq.six.nsw.gov.au/**',route=>route.fulfill({headers:{'Access-Control-Allow-Origin':'*'},json:{addressResult:{addresses:[]}}}));await target.route('https://photon.komoot.io/**',route=>route.fulfill({headers:{'Access-Control-Allow-Origin':'*'},json:{features:[]}}));}
@@ -167,6 +167,18 @@ try{
   await page.locator('[data-tab="bookings"]').click();assert.equal(await page.locator('.event-row').count(),0);
   await page.locator('[data-action="edit-job-current"]').click();page.once('dialog',d=>d.accept());await page.getByRole('button',{name:'Delete job',exact:true}).click();await page.locator('#modal').waitFor({state:'hidden'});await page.getByRole('heading',{name:'No jobs yet',exact:true}).waitFor();
 
+  // Install an actual new worker while a form is open: retain the draft, reload on close.
+  const sw=await readFile('dist/sw.js','utf8');
+  try{
+   await page.locator('[data-view="crew"]').click();await page.locator('[data-action="edit-contractor"]').first().click();await page.locator('[name="name"]').fill('Unsaved draft');await page.evaluate(()=>window.__updateMarker=true);
+   await writeFile('dist/sw.js',sw.replace(/brunacci-shell-v\d+/,'brunacci-shell-update-test-'+name));
+   await page.evaluate(async()=>{const r=await navigator.serviceWorker.getRegistration();await r.update();});
+   await page.waitForFunction(()=>navigator.serviceWorker.controller?.state==='activated'&&document.querySelector('#toast')?.textContent.includes('Update ready'));
+   assert.equal(await page.locator('[name="name"]').inputValue(),'Unsaved draft');assert.equal(await page.evaluate(()=>window.__updateMarker),true);
+   await page.getByRole('button',{name:'Close',exact:true}).click();await page.waitForFunction(()=>window.__updateMarker===undefined);await page.locator('.topbar').waitFor();
+   await page.locator('[data-view="crew"]').click();assert.match(await page.locator('main').innerText(),/Pat Worker/);assert.doesNotMatch(await page.locator('main').innerText(),/Unsaved draft/);
+   console.log(name+': automatic update preserved an open form and retained saved data after reload');
+  }finally{await writeFile('dist/sw.js',sw);}
   assert.deepEqual(errors,[]);
   console.log(name+': offline create/edit/reload, contractors, booking, expenses and photo persistence passed');
   }catch(error){console.error(name+' failed:',await page.locator('body').innerText());await page.screenshot({path:'screenshots/'+name+'-failure.png',fullPage:true});throw error;}finally{await browser.close();}

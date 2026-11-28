@@ -1,7 +1,11 @@
-const CACHE='brunacci-shell-v14';
-const CORE=['./','./index.html','./app.js','./domain.js','./connection.js','./addresses.js','./github-store.js','./google-calendar.js','./style.css','./manifest.webmanifest','./config.json','./assets/icon-192.png','./assets/icon-512.png','./assets/logo.png','./assets/leaflet.js','./assets/leaflet.css','./assets/images/marker-icon.png','./assets/images/marker-icon-2x.png','./assets/images/marker-shadow.png'];
-self.addEventListener('install',e=>{e.waitUntil(caches.open(CACHE).then(async c=>{await c.addAll(CORE.slice(0,6));await Promise.allSettled(CORE.slice(6).map(u=>c.add(u)));}));});
-self.addEventListener('activate',e=>e.waitUntil(caches.keys().then(keys=>Promise.all(keys.filter(k=>k!==CACHE).map(k=>caches.delete(k)))).then(()=>self.clients.claim())));
+const CACHE='brunacci-shell-v15';
+const CORE=['./','./index.html','./app.js','./updates.js','./domain.js','./connection.js','./addresses.js','./github-store.js','./google-calendar.js','./style.css','./manifest.webmanifest','./config.json','./assets/icon-192.png','./assets/icon-512.png','./assets/logo.png','./assets/leaflet.js','./assets/leaflet.css','./assets/images/marker-icon.png','./assets/images/marker-icon-2x.png','./assets/images/marker-shadow.png'];
+self.addEventListener('install',e=>{e.waitUntil((async()=>{
+ const cache=await caches.open(CACHE);
+ await Promise.all(CORE.map(async path=>{const url=new URL(path,self.registration.scope);url.searchParams.set('__release',CACHE);const response=await fetch(url,{cache:'reload'});if(!response.ok)throw Error('Incomplete app update');await cache.put(new URL(path,self.registration.scope).href,response);}));
+ await self.skipWaiting();
+})());});
+self.addEventListener('activate',e=>e.waitUntil(caches.keys().then(keys=>Promise.all(keys.filter(k=>k.startsWith('brunacci-shell-')&&k!==CACHE).map(k=>caches.delete(k)))).then(()=>self.clients.claim())));
 self.addEventListener('message',e=>{if(e.data==='ACTIVATE')self.skipWaiting();});
 self.addEventListener('fetch',e=>{
  const u=new URL(e.request.url),scope=new URL(self.registration.scope);
