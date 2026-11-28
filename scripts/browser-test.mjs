@@ -41,7 +41,7 @@ try{
   await page.getByRole('button',{name:'Save days',exact:true}).click();await page.locator('#modal').waitFor({state:'hidden'});
   assert.match(await page.locator('main').innerText(),/Pat Worker/);
   // Select dates directly in the month calendar, across a month boundary.
-  await page.locator('[data-action="select-days"]').click();
+  // Multi-day selection is enabled by default.
   const firstDate=await page.locator('.day:not(.dim)').first().getAttribute('data-day');
   await page.locator('[data-day="'+firstDate+'"]').click();
   await page.locator('[data-action="next-month"]').click();

@@ -14,7 +14,7 @@ const icons={calendar:'<rect x="3" y="5" width="18" height="16" rx="2"/><path d=
 let publicConfig={googleClientId:''};
 let googleCalendar;
 const addressSearch=new AddressSearch();
-let selectingDays=false,selectedDays=new Set(),swipeStart=null,suppressDayClickUntil=0;
+let selectingDays=true,selectedDays=new Set(),swipeStart=null,suppressDayClickUntil=0,monthMotion=0,photoSelection=null;
 let db,box,view='calendar',jobId=null,jobTab='details',selected=today(),month=selected.slice(0,7),filter='',statusFilter='active',galleryFilter='',syncing=false,server={configured:false},syncError='',calendarError='',mapObject,photoURLs=new Map(),serverChecked=false;
 async function openDB(){return new Promise((resolve,reject)=>{const r=indexedDB.open('brunacci-v1',1);r.onupgradeneeded=()=>{r.result.createObjectStore('kv');r.result.createObjectStore('blobs');};r.onsuccess=()=>resolve(r.result);r.onerror=()=>reject(r.error);});}
 async function read(store,key){return new Promise((resolve,reject)=>{const r=db.transaction(store).objectStore(store).get(key);r.onsuccess=()=>{const value=r.result;resolve(store==='blobs'&&value?.bytes?new Blob([value.bytes],{type:value.type}):value);};r.onerror=()=>reject(r.error);});}
@@ -68,12 +68,13 @@ function eventCard(event){
  return '<article class="card event-row '+event.type+'"><div class="row between"><div><p class="event-time">'+esc(event.start.slice(11))+'–'+esc(event.end.slice(11))+' · '+esc(event.type)+'</p><h3>'+esc(job?.title||'Job')+'</h3></div><button class="ghost" data-action="edit-event" data-id="'+event.id+'">Edit</button></div><p class="muted">'+esc(job?.address||'')+'</p><div class="row">'+crew.map(n=>'<span class="badge">'+esc(n)+'</span>').join('')+'</div><div class="actions"><button class="secondary" data-action="open-job" data-id="'+event.jobId+'">Job</button><button class="ghost" data-action="requests" data-id="'+event.id+'">Crew · '+new Set(confirmed).size+'/'+crew.length+' confirmed</button></div></article>';
 }
 function calendarEvents(day){return live(box.state,'events').filter(e=>{const j=box.state.jobs[e.jobId];return j&&!j.deleted&&j.status!=='cancelled'&&e.start.slice(0,10)<=day&&e.end.slice(0,10)>=day;}).sort((a,b)=>a.start.localeCompare(b.start));}
-function changeMonth(delta){const [y,m]=month.split('-').map(Number),d=new Date(y,m-1+delta,1,12);month=d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0');render();}
+function changeMonth(delta){const [y,m]=month.split('-').map(Number),d=new Date(y,m-1+delta,1,12);month=d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0');selected=month+'-01';monthMotion=delta;render();monthMotion=0;}
 function calendarPage(){
  const [year,mo]=month.split('-').map(Number),first=new Date(year,mo-1,1,12),offset=(first.getDay()+6)%7;
  const days=Array.from({length:42},(_,i)=>{const d=new Date(year,mo-1,i-offset+1,12),key=[d.getFullYear(),String(d.getMonth()+1).padStart(2,'0'),String(d.getDate()).padStart(2,'0')].join('-'),es=calendarEvents(key),active=selectingDays?selectedDays.has(key):key===selected;return '<button class="day '+(key.slice(0,7)!==month?'dim ':'')+(key===today()?'today ':'')+(active?'selected':'')+'" data-day="'+key+'" aria-pressed="'+active+'" aria-label="'+esc(dateLabel(key))+'"><span class="dayno">'+d.getDate()+'</span>'+es.slice(0,3).map(e=>'<span class="cal-event '+e.type+'">'+esc(box.state.jobs[e.jobId]?.title)+'</span>').join('')+(es.length>3?'<small>+'+(es.length-3)+'</small>':'')+'</button>';}).join('');
- const events=calendarEvents(selected);
- return header('Calendar','',selectingDays?'cancel-selection':'select-days',selectingDays?'Cancel':'Select days')+'<div class="toolbar row between"><button class="ghost" data-action="prev-month" aria-label="Previous month">‹</button><h2 style="margin:0">'+first.toLocaleDateString('en-AU',{month:'long',year:'numeric'})+'</h2><button class="ghost" data-action="next-month" aria-label="Next month">›</button><button class="secondary" data-action="today">Today</button></div><div class="calendar"><div class="weekdays">'+['MON','TUE','WED','THU','FRI','SAT','SUN'].map(d=>'<span>'+d+'</span>').join('')+'</div><div class="days">'+days+'</div></div>'+(selectingDays?'<div class="selection-bar"><b>'+selectedDays.size+' days selected</b><button data-action="plan-days" '+(!selectedDays.size?'disabled':'')+'>Continue</button></div>':'<section class="schedule-list"><div class="row between"><h2>'+esc(dateLabel(selected))+'</h2><button class="ghost" data-action="new-event">+ Day</button></div>'+events.map(eventCard).join('')+(events.length?'':'<button class="secondary" data-action="plan-single-day">+ New job on this day</button>')+'</section>');
+ const previewDays=selectedDays.size?[...selectedDays].sort():[selected];
+ const preview=previewDays.map(day=>{const events=calendarEvents(day);return '<section class="schedule-list"><div class="row between"><h2>'+esc(dateLabel(day))+'</h2><button class="ghost" data-action="new-event" data-date="'+day+'">+ Day</button></div>'+events.map(eventCard).join('')+(events.length?'':'<p class="muted">No jobs scheduled</p>')+'</section>';}).join('');
+ return header('Calendar','','cancel-selection','Clear selection')+'<div class="toolbar row between calendar-toolbar"><button class="ghost" data-action="prev-month" aria-label="Previous month">‹</button><h2 style="margin:0">'+first.toLocaleDateString('en-AU',{month:'long',year:'numeric'})+'</h2><button class="ghost" data-action="next-month" aria-label="Next month">›</button><button class="secondary" data-action="today">Today</button></div><div class="calendar"><div class="weekdays">'+['MON','TUE','WED','THU','FRI','SAT','SUN'].map(d=>'<span>'+d+'</span>').join('')+'</div><div class="days '+(monthMotion>0?'slide-next':monthMotion<0?'slide-prev':'')+'">'+days+'</div></div><div class="selection-bar"><b>'+selectedDays.size+' '+(selectedDays.size===1?'day':'days')+' selected</b><button data-action="plan-days" '+(!selectedDays.size?'disabled':'')+'>Continue</button></div>'+preview;
 }
 function dayPlanner(dates=[selected],forceNew=false){
  dates=[...dates].sort();const jobs=live(box.state,'jobs').filter(j=>!['cancelled','complete'].includes(j.status));
@@ -86,7 +87,7 @@ function dayPlanner(dates=[selected],forceNew=false){
   const records=dates.map((date,i)=>({id:uid(),jobId:job,type:data.get('type-'+i),start:date+'T'+data.get('startTime'),end:date+'T'+data.get('endTime'),contractorIds:data.getAll('contractorIds')}));
   if(newRecord)validate('jobs',newRecord);for(const r of records)validate('events',r);
   await updateBox(b=>{for(const [kind,r] of [...(newRecord?[['jobs',newRecord]]:[]),...records.map(r=>['events',r])]){r.version=0;r.updatedAt=new Date().toISOString();b.pending=queueChange(b.pending,kind,r,null);b.state[kind][r.id]=r;}});
-  selectingDays=false;selectedDays.clear();selected=dates[0];month=selected.slice(0,7);view='calendar';render();void sync();
+  selectingDays=true;selectedDays.clear();selected=dates[0];month=selected.slice(0,7);view='calendar';render();void sync();
  });
 }
 function attachAddress(input,existing={}){
@@ -115,8 +116,41 @@ function jobPage(){
  if(jobTab==='expenses')content='<div class="card row between"><div><small>Total expenses</small><div class="stat">'+money(expenses.reduce((n,e)=>n+Number(e.amount),0))+'</div></div><button data-action="new-expense">+ Expense</button></div>'+expenses.map(e=>'<article class="card row between"><div><h3>'+esc(e.title)+'</h3><small>'+esc(e.category)+' · '+esc(e.date)+'</small></div><div><b>'+money(e.amount)+'</b><button class="ghost" data-action="edit-expense" data-id="'+e.id+'" style="margin-left:10px">Edit</button></div></article>').join('');
  return '<button class="ghost" data-view="jobs" style="margin-bottom:15px">‹ Jobs</button>'+header(esc(j.title),esc(j.address||''),'edit-job-current','Edit')+'<div class="subnav">'+tabs.map(t=>'<button class="'+(jobTab===t?'active':'')+'" data-tab="'+t+'">'+({details:'Details',bookings:'Days',photos:'Photos & invoices',expenses:'Expenses'}[t])+'</button>').join('')+'</div>'+content;
 }
-function photosGrid(files){return files.length?'<div class="photo-grid">'+files.map(f=>'<article class="photo" data-action="view-file" data-id="'+f.id+'">'+(f.type.startsWith('image/')?'<img data-file="'+f.id+'" alt="'+esc(f.name)+'">':'<div class="file-placeholder">PDF</div>')+'<div class="caption">'+esc(f.name)+'<br><small>'+esc(f.category==='photo'?'Photo':'Invoice / receipt')+(box.uploads[f.id]?' · Upload pending':'')+'</small></div></article>').join('')+'</div>':'<p class="muted">No files.</p>';}
-function galleryPage(){const files=live(box.state,'files').filter(f=>!galleryFilter||f.jobId===galleryFilter);return header('Photos & files','')+'<div class="toolbar"><select id="gallery-filter" aria-label="Select job"><option value="">All jobs</option>'+live(box.state,'jobs').map(j=>'<option value="'+j.id+'" '+(galleryFilter===j.id?'selected':'')+'>'+esc(j.title)+'</option>').join('')+'</select></div>'+photosGrid(files);}
+function visibleFiles(){return live(box.state,'files').filter(f=>view==='job'?f.jobId===jobId:!galleryFilter||f.jobId===galleryFilter);}
+function photoTitle(f){return box.state.jobs[f.jobId]?.title||'Unassigned job';}
+function photosGrid(files){
+ const photos=files.filter(f=>f.category==='photo'),selecting=photoSelection!==null;
+ const tools=photos.length?'<div class="toolbar photo-tools">'+(selecting?'<button class="ghost" data-action="photo-select-all">Select all</button><button class="ghost" data-action="photo-cancel">Cancel</button><button data-action="photo-export" '+(!photoSelection.size?'disabled':'')+'>Export '+photoSelection.size+'</button>':'<button class="secondary" data-action="photo-select">Select photos</button><button class="ghost" data-action="photo-export-all">Export all photos</button>')+'</div>':'';
+ return tools+(files.length?'<div class="photo-grid">'+files.map(f=>{const chosen=selecting&&photoSelection.has(f.id),pick=selecting&&f.category==='photo';return '<article class="photo '+(chosen?'photo-selected':'')+'" data-action="'+(pick?'photo-toggle':'view-file')+'" data-id="'+f.id+'">'+(f.type.startsWith('image/')?'<img data-file="'+f.id+'" alt="'+esc(f.name)+'">':'<div class="file-placeholder">PDF</div>')+(pick?'<span class="photo-tick">'+(chosen?'✓':'○')+'</span>':'')+'<div class="caption"><b>'+esc(photoTitle(f))+'</b><br>'+esc(f.name)+'<br><small>'+esc(f.category==='photo'?'Photo':'Invoice / receipt')+(box.uploads[f.id]?' · Upload pending':'')+'</small></div></article>';}).join('')+'</div>':'<p class="muted">No files.</p>');
+}
+
+const crcTable=Uint32Array.from({length:256},(_,n)=>{for(let i=0;i<8;i++)n=(n&1)?0xedb88320^(n>>>1):n>>>1;return n>>>0;});
+function crc32(bytes){let c=0xffffffff;for(const b of bytes)c=crcTable[(c^b)&255]^(c>>>8);return (c^0xffffffff)>>>0;}
+const zipClean=s=>String(s||'Photo').replace(/[\\/:*?"<>|\x00-\x1f]/g,'_').replace(/^\.+/,'_').slice(0,140)||'Photo';
+async function photoZIP(entries){
+ const enc=new TextEncoder(),parts=[],central=[],used=new Set();let offset=0,centralSize=0;
+ const ext={'image/jpeg':'.jpg','image/png':'.png','image/webp':'.webp','image/heic':'.heic'};
+ for(const entry of entries){
+  const folder=zipClean(entry.folder),base=zipClean(entry.name).replace(/\.[^.]+$/,''),extension=ext[entry.type]||'',stem=folder+'/'+base;let name=stem+extension,n=2;
+  while(used.has(name.toLowerCase()))name=stem+' ('+(n++)+')'+extension;used.add(name.toLowerCase());
+  const filename=enc.encode(name),bytes=new Uint8Array(await entry.blob.arrayBuffer()),crc=crc32(bytes),local=new Uint8Array(30+filename.length),l=new DataView(local.buffer);
+  l.setUint32(0,0x04034b50,true);l.setUint16(4,20,true);l.setUint16(6,0x800,true);l.setUint16(12,33,true);l.setUint32(14,crc,true);l.setUint32(18,bytes.length,true);l.setUint32(22,bytes.length,true);l.setUint16(26,filename.length,true);local.set(filename,30);
+  const center=new Uint8Array(46+filename.length),c=new DataView(center.buffer);
+  c.setUint32(0,0x02014b50,true);c.setUint16(4,20,true);c.setUint16(6,20,true);c.setUint16(8,0x800,true);c.setUint16(14,33,true);c.setUint32(16,crc,true);c.setUint32(20,bytes.length,true);c.setUint32(24,bytes.length,true);c.setUint16(28,filename.length,true);c.setUint32(42,offset,true);center.set(filename,46);
+  parts.push(local,bytes);central.push(center);offset+=local.length+bytes.length;centralSize+=center.length;
+ }
+ const end=new Uint8Array(22),e=new DataView(end.buffer);e.setUint32(0,0x06054b50,true);e.setUint16(8,entries.length,true);e.setUint16(10,entries.length,true);e.setUint32(12,centralSize,true);e.setUint32(16,offset,true);
+ return new Blob([...parts,...central,end],{type:'application/zip'});
+}
+
+function galleryPage(){return header('Photos & files','')+'<div class="toolbar"><select id="gallery-filter" aria-label="Select job"><option value="">All jobs</option>'+live(box.state,'jobs').map(j=>'<option value="'+j.id+'" '+(galleryFilter===j.id?'selected':'')+'>'+esc(j.title)+'</option>').join('')+'</select></div>'+photosGrid(visibleFiles());}
+async function exportPhotos(ids){
+ const files=visibleFiles().filter(f=>f.category==='photo'&&ids.includes(f.id));if(!files.length)return;
+ if(files.reduce((n,f)=>n+(Number(f.size)||0),0)>100*1024*1024)throw Error('Please export smaller groups (up to 100 MB).');
+ toast('Preparing '+files.length+' photos…');
+ const entries=[];for(const f of files){const blob=await fileBlob(f.id);entries.push({folder:photoTitle(f),name:f.name,type:blob.type,blob});}
+ const zip=await photoZIP(entries);download('Brunacci-photos-'+today()+'.zip',zip,'application/zip');photoSelection=null;render();toast(files.length+' photos exported.');
+}
 function mapPage(){return header('Job map','')+(!navigator.onLine?'<div class="notice">Offline. Addresses below are saved.</div>':'')+'<div id="job-map" class="map card"></div>'+live(box.state,'jobs').filter(j=>j.status!=='complete'&&j.status!=='cancelled').map(j=>'<article class="card row between"><div><h3>'+esc(j.title)+'</h3><small>'+esc(j.address)+'</small></div><button class="secondary" data-action="open-job" data-id="'+j.id+'">Job</button></article>').join('');}
 function makeMap(){
  if(!$('#job-map'))return;if(mapObject){mapObject.remove();mapObject=null;}
@@ -339,9 +373,9 @@ async function action(name,el){
  if(name==='open-job'){view='job';jobId=id;jobTab='details';render();return;}
  if(name==='new-contractor')return contractorForm();
  if(name==='edit-contractor')return contractorForm(id);
- if(name==='new-event')return dayPlanner([selected]);
+ if(name==='new-event')return dayPlanner([el.dataset.date||selected]);
  if(name==='select-days'){selectingDays=true;selectedDays.clear();render();return;}
- if(name==='cancel-selection'){selectingDays=false;selectedDays.clear();render();return;}
+ if(name==='cancel-selection'){selectingDays=true;selectedDays.clear();render();return;}
  if(name==='plan-days')return dayPlanner([...selectedDays]);
  if(name==='plan-single-day')return dayPlanner([selected],true);
  if(name==='lookup-address'){const j=box.state.jobs[jobId],match=strongAddress(j.address,await addressSearch.search(j.address));if(match){await save('jobs',{...j,...match,addressPending:false});toast('Address and pin updated.');}else {jobForm(jobId);toast('Choose a matching address.');}return;}
@@ -364,6 +398,12 @@ async function action(name,el){
   return;
  }
  if(name==='add-file')return chooseFiles(el.dataset.category);
+ if(name==='photo-select'){photoSelection=new Set();render();return;}
+ if(name==='photo-cancel'){photoSelection=null;render();return;}
+ if(name==='photo-toggle'&&photoSelection){if(photoSelection.has(id))photoSelection.delete(id);else photoSelection.add(id);render();return;}
+ if(name==='photo-select-all'){photoSelection=new Set(visibleFiles().filter(f=>f.category==='photo').map(f=>f.id));render();return;}
+ if(name==='photo-export')return exportPhotos([...(photoSelection||[])]);
+ if(name==='photo-export-all')return exportPhotos(visibleFiles().filter(f=>f.category==='photo').map(f=>f.id));
  if(name==='view-file'){const blob=await fileBlob(id),url=URL.createObjectURL(blob),file=box.state.files[id];if(file.type.startsWith('image/'))dialog(file.name,'<img src="'+url+'" alt="'+esc(file.name)+'" style="max-width:100%;max-height:65vh"><div class="actions"><a class="button secondary" download="'+esc(file.name)+'" href="'+url+'">Save file</a><button class="danger" data-action="delete-file" data-id="'+id+'">Remove</button></div>');else download(file.name,blob,file.type);return;}
  if(name==='delete-file'){if(confirm('Remove this file from the job?')){await save('files',{...box.state.files[id],deleted:true});modal.close();}return;}
  if(name==='cache-files'){
@@ -404,9 +444,9 @@ async function action(name,el){
 document.addEventListener('click',async e=>{
  const el=e.target.closest('[data-action],[data-view],[data-day],[data-tab]');if(!el)return;
  try{
-  if(el.dataset.view){view=el.dataset.view;render();return;}
-  if(el.dataset.day){if(Date.now()<suppressDayClickUntil)return;selected=el.dataset.day;if(selectingDays){if(selectedDays.has(selected))selectedDays.delete(selected);else selectedDays.add(selected);render();}else{render();if(!calendarEvents(selected).length)dialog(dateLabel(selected),'<div class="actions"><button data-action="plan-single-day">+ New job</button><button class="secondary" data-action="new-event">Use existing job</button></div>');else $('.schedule-list')?.scrollIntoView({behavior:'smooth',block:'nearest'});}return;}
-  if(el.dataset.tab){jobTab=el.dataset.tab;render();return;}
+  if(el.dataset.view){photoSelection=null;view=el.dataset.view;render();return;}
+  if(el.dataset.day){if(Date.now()<suppressDayClickUntil)return;selected=el.dataset.day;if(selectedDays.has(selected))selectedDays.delete(selected);else selectedDays.add(selected);render();return;}
+  if(el.dataset.tab){photoSelection=null;jobTab=el.dataset.tab;render();return;}
   if(el.tagName==='BUTTON'&&el.type!=='submit'&&el.closest('form'))e.preventDefault();
   await action(el.dataset.action,el);
  }catch(error){toast(error.message);}
@@ -416,7 +456,7 @@ document.addEventListener('touchend',e=>{if(!swipeStart)return;const dx=e.change
 document.addEventListener('touchcancel',()=>swipeStart=null,{passive:true});
 document.addEventListener('change',e=>{
  if(e.target.id==='job-filter'){statusFilter=e.target.value;render();}
- if(e.target.id==='gallery-filter'){galleryFilter=e.target.value;render();}
+ if(e.target.id==='gallery-filter'){photoSelection=null;galleryFilter=e.target.value;render();}
 });
 document.addEventListener('input',e=>{
  if(e.target.id==='job-search'){const pos=e.target.selectionStart;filter=e.target.value;render();$('#job-search').focus();$('#job-search').setSelectionRange(pos,pos);}
