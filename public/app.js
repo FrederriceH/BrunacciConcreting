@@ -14,7 +14,7 @@ const countPending=()=>Object.keys(box.pending).length+Object.keys(box.outbox).l
 const icons={calendar:'<rect x="3" y="5" width="18" height="16" rx="2"/><path d="M7 3v4m10-4v4M3 10h18"/>',jobs:'<rect x="3" y="6" width="18" height="15" rx="2"/><path d="M8 6V3h8v3M3 12h18m-9-2v4"/>',crew:'<circle cx="9" cy="8" r="3"/><path d="M3 21v-3a6 6 0 0 1 12 0v3m2-16a3 3 0 0 1 0 6m1 3a5 5 0 0 1 3 5v2"/>',gallery:'<rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8" cy="8" r="1"/><path d="m3 17 5-5 4 4 4-6 5 7"/>',more:'<circle cx="5" cy="12" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/>'};
 const truckIcon='<svg class="truck-icon" viewBox="0 0 32 24" aria-hidden="true"><path d="M2 16h27V9l-5-5h-5v12M3 6l7-4 8 4-3 9H6zM22 5v6h7M3 16v3h2m8 0h8m7 0h2v-3"/><circle cx="9" cy="19" r="3"/><circle cx="24" cy="19" r="3"/></svg>';
 const truckBadge=j=>j.concreteBooked?'<span class="truck-badge" title="Concrete booked" aria-label="Concrete booked">'+truckIcon+'</span>':'';
-const statusLabel=j=>j.status==='booked'?'Planned':j.status;
+const statusLabel=j=>({planned:'Planned',preparing:'In progress',booked:'Planned',complete:'Complete',cancelled:'Cancelled'}[j.status]||j.status);
 let publicConfig={googleClientId:''};
 let googleCalendar;
 let syncTask=null;
@@ -133,7 +133,7 @@ function attachAddress(input,existing={}){
 }
 async function resolveAddresses(){
  if(!navigator.onLine||resolveAddresses.running)return;resolveAddresses.running=true;
- try{for(const job of live(box.state,'jobs').filter(j=>j.address&&(!jobPoint(j)||j.addressPending))){try{const match=strongAddress(job.address,await addressSearch.search(job.address));if(match){const current=box.state.jobs[job.id];if(current.address===job.address)await save('jobs',{...current,...match,addressPending:false});}}catch{break;}}}finally{resolveAddresses.running=false;}
+ try{for(const job of live(box.state,'jobs').filter(j=>j.address&&(!jobPoint(j)||j.addressPending))){try{const match=strongAddress(job.address,await addressSearch.search(job.address));if(match){const current=box.state.jobs[job.id];if(current&&!current.deleted&&current.address===job.address)await save('jobs',{...current,...match,addressPending:false});}}catch{continue;}}}finally{resolveAddresses.running=false;}
 }
 function jobsPage(){
  const jobs=live(box.state,'jobs').filter(j=>(statusFilter==='all'||statusFilter==='active'?!['complete','cancelled'].includes(j.status)||statusFilter==='all':j.status===statusFilter)&&[j.title,j.address,j.customer].join(' ').toLowerCase().includes(filter.toLowerCase())).sort((a,b)=>String(b.updatedAt||'').localeCompare(String(a.updatedAt||'')));
