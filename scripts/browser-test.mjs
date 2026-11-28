@@ -4,8 +4,9 @@ import {mkdir} from 'node:fs/promises';
 import {chromium,webkit} from 'playwright';
 import sharp from 'sharp';
 const fixturePNG=await sharp({create:{width:20,height:20,channels:3,background:'#999999'}}).png().toBuffer();
-const server=spawn(process.execPath,['scripts/serve.mjs'],{stdio:['ignore','pipe','inherit']});
-await new Promise((resolve,reject)=>{server.stdout.once('data',resolve);server.once('error',reject);});
+let server;
+async function startServer(){server=spawn(process.execPath,['scripts/serve.mjs'],{stdio:['ignore','pipe','inherit']});await new Promise((resolve,reject)=>{server.stdout.once('data',resolve);server.once('error',reject);});}
+await startServer();
 await mkdir('screenshots',{recursive:true});
 try{
  for(const [name,engine] of [['chromium',chromium],['webkit',webkit]]){
@@ -48,7 +49,11 @@ try{
   console.log(name+': saved booking, expense and photo; waiting for offline cache');
   await page.evaluate(async()=>{await Promise.race([navigator.serviceWorker.ready,new Promise((_,reject)=>setTimeout(()=>reject(Error('Service worker did not become ready')),10000))]);});
   await reload();await page.locator('[data-view="jobs"]').waitFor();
-  console.log(name+': switching offline');await context.setOffline(true);await reload();
+  console.log(name+': switching offline');
+  // Playwright WebKit's offline emulation blocks SW responses (microsoft/playwright#42775).
+  // Stop the origin for WebKit instead, then prove that fresh navigation uses cached files.
+  if(name==='webkit'){await new Promise(resolve=>{server.once('exit',resolve);server.kill();});await assert.rejects(fetch('http://127.0.0.1:4173/'));}else await context.setOffline(true);
+  await reload();
   await page.locator('[data-view="jobs"]').click();
   await page.getByRole('heading',{name:'Test driveway',exact:true}).waitFor();
   await page.locator('[data-action="open-job"]').click();
@@ -62,7 +67,7 @@ try{
   await page.screenshot({path:'screenshots/'+name+'-offline.png',fullPage:true});
   assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true,'No horizontal overflow');
   
-  await context.setOffline(false);
+  if(name==='webkit')await startServer();else await context.setOffline(false);
   const backupFiles=new Map();let revision=0;
   const routeBackup=async route=>{
    const req=route.request(),u=new URL(req.url()),path=decodeURIComponent(u.pathname.split('/contents/')[1]||''),headers={'Access-Control-Allow-Origin':'*','Access-Control-Allow-Headers':'Authorization, Accept, Content-Type, X-GitHub-Api-Version','Access-Control-Allow-Methods':'GET, PUT, OPTIONS'};
