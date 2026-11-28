@@ -34,3 +34,16 @@ test('Google event editor link includes time, address and contractor',()=>{const
 test('bridge tests connection before saving and forwards event requests',async()=>{const requests=[];const c=new GoogleCalendar(()=>'',async(url,options)=>{requests.push(JSON.parse(options.body));return Response.json({ok:true,data:{id:'test'}})});await c.connectBridge('https://script.google.com/macros/s/abc/exec','a'.repeat(64));assert.equal(c.connected,true);await c.call('/test');assert.equal(requests[0].path,'ping');assert.equal(requests[1].path,'/test');});
 
 test('address-only edit patches location silently without resetting response',async()=>{const {client,calls,remote}=calendar(),s=fixture();const sent=await client.invite({id:'i',eventId:'e',contractorId:'c'},s);s.invitations.i={...sent.invitation,status:'confirmed'};remote.get(sent.invitation.googleId).attendees[0].responseStatus='accepted';s.jobs.j.address='2 Work Rd';const changes=await client.synchronize(s);assert.equal(changes[0].record.status,'confirmed');assert.equal(changes[0].record.address,'2 Work Rd');const patch=calls.filter(c=>c.method==='PATCH').at(-1);assert.ok(patch.url.endsWith('sendUpdates=none'));assert.deepEqual(JSON.parse(patch.body),{location:'2 Work Rd'});});
+
+test('wife calendar address update preserves acceptance and suppresses another invite',async()=>{
+ const {client,calls,remote}=calendar(),s=fixture();s.events.e.contractorIds=[];s.feeds.f={id:'f',email:'wife@example.com',displayName:'Sam',titleTemplate:'Sam - Work',eventTypes:['prep'],shareLocation:true,remote:{}};
+ let changes=await client.synchronize(s);s.feeds.f=changes[0].record;const id=s.feeds.f.remote.e.googleId;remote.get(id).attendees[0].responseStatus='accepted';s.jobs.j.address='Updated address';changes=await client.synchronize(s);
+ const patch=calls.filter(c=>c.method==='PATCH').at(-1),body=JSON.parse(patch.body);assert.ok(patch.url.endsWith('sendUpdates=none'));assert.equal(body.attendees,undefined);assert.equal(body.start,undefined);assert.equal(remote.get(id).attendees[0].responseStatus,'accepted');assert.equal(calls.filter(c=>c.method==='POST').length,1);
+});
+test('remembered Google session survives app restart but expires honestly',()=>{
+ const oldLocal=globalThis.localStorage,oldSession=globalThis.sessionStorage;const store=()=>{const map=new Map();return {getItem:k=>map.get(k)||null,setItem:(k,v)=>map.set(k,v),removeItem:k=>map.delete(k)}};
+ globalThis.localStorage=store();globalThis.sessionStorage=store();try{
+ const a=new GoogleCalendar(()=>'client');a.token='test-token';a.expires=Date.now()+3600000;a.remember();const b=new GoogleCalendar(()=>'client');b.restore();assert.equal(b.connected,true);assert.equal(b.token,'test-token');
+ const wrong=new GoogleCalendar(()=>'other-client');wrong.restore();assert.equal(wrong.connected,false);a.expires=Date.now()-1000;a.remember();const expired=new GoogleCalendar(()=>'client');expired.restore();assert.equal(expired.connected,false);assert.equal(expired.remembered,true);
+ }finally{globalThis.localStorage=oldLocal;globalThis.sessionStorage=oldSession;}
+});

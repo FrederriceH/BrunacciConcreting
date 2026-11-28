@@ -90,3 +90,9 @@ export function integrateSync(local,pending,snapshot,result){
   for(const item of Object.values(next)){state[item.kind]||={};state[item.kind][item.id]=item.record;}
   return {state,pending:next,conflicts:result.conflicts||[]};
 }
+
+export function jobRemovalChanges(state,job,remove=false){
+ const changes=[{kind:'jobs',record:{...job,...(remove?{deleted:true}:{status:'cancelled'})}}];
+ for(const kind of remove?['events','files','expenses']:['events'])for(const record of live(state,kind))if(record.jobId===job.id)changes.push({kind,record:{...record,deleted:true}});
+ return changes;
+}

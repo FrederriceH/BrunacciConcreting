@@ -15,8 +15,8 @@ function doPost(e){
   const q=JSON.parse(e.postData.contents),key=PropertiesService.getScriptProperties().getProperty('BRUNACCI_KEY');
   if(!key||!equal_(q.key,key))return output_({ok:false,status:403,error:'Invalid connection key.'});
   if(q.path==='ping')return output_({ok:true,data:{connected:true}});
-  const method=q.method,path=q.path,match=typeof path==='string'&&path.match(/^\/(b[a-f0-9]{64})(?:\?sendUpdates=all)?$/);
-  const id=match&&match[1],payload=q.payload;
+  const method=q.method,path=q.path,match=typeof path==='string'&&path.match(/^\/(b[a-f0-9]{64})(?:\?sendUpdates=(?:all|none))?$/);
+  const id=match&&match[1],payload=q.payload,notify=/sendUpdates=none$/.test(path)?'none':'all';
   if(method==='POST'&&path==='?sendUpdates=all'){
    if(!payload||!/^b[a-f0-9]{64}$/.test(payload.id)||!valid_(payload))return output_({ok:false,status:400,error:'Invalid event.'});
   }else if(!id||!['GET','PATCH','DELETE'].includes(method))return output_({ok:false,status:400,error:'Unsupported calendar operation.'});
@@ -27,7 +27,7 @@ function doPost(e){
    const old=Calendar.Events.get('primary',id);
    if(!['request','shared'].includes(old.extendedProperties&&old.extendedProperties.private&&old.extendedProperties.private.brunacciKind))return output_({ok:false,status:403,error:'Not a Brunacci-managed event.'});
    if(method==='GET')data=old;
-   if(method==='PATCH'){if(!valid_(payload))return output_({ok:false,status:400,error:'Invalid event.'});data=Calendar.Events.patch(payload,'primary',id,{sendUpdates:'all'});}
+   if(method==='PATCH'){const detailOnly=notify==='none'&&payload&&Object.keys(payload).every(k=>['summary','description','location','extendedProperties','guestsCanModify','guestsCanInviteOthers','guestsCanSeeOtherGuests'].includes(k));if(!detailOnly&&!valid_(Object.assign({},old,payload)))return output_({ok:false,status:400,error:'Invalid event.'});data=Calendar.Events.patch(payload,'primary',id,{sendUpdates:notify});}
    if(method==='DELETE'){Calendar.Events.remove('primary',id,{sendUpdates:'all'});data={};}
   }
   return output_({ok:true,data:data||{}});

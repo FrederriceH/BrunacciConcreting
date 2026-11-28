@@ -20,14 +20,14 @@ export class GoogleCalendar{
  constructor(clientId,fetcher=(...args)=>fetch(...args)){this.clientId=clientId;this.fetcher=fetcher;this.token='';this.expires=0;}
  get connected(){return !!this.bridge||!!this.token&&Date.now()<this.expires;}
  get remembered(){try{return !!this.bridge||!!localStorage.getItem('brunacci-calendar-connected');}catch{return false;}}
- restore(){try{const b=JSON.parse(localStorage.getItem('brunacci-calendar-bridge')||'null');if(b&&/^https:\/\/script\.google\.com\/macros\/s\/[A-Za-z0-9_-]+\/exec$/.test(b.url)&&/^[a-f0-9]{64}$/.test(b.key))this.bridge=b;}catch{}try{const s=JSON.parse(localStorage.getItem('brunacci-calendar-session')||sessionStorage.getItem('brunacci-calendar-session')||'null');if(s?.client===this.clientId()&&s.expires>Date.now()){this.token=s.token;this.expires=s.expires;this.remember();}else if(s){localStorage.removeItem('brunacci-calendar-session');sessionStorage.removeItem('brunacci-calendar-session');}}catch{}}
+ restore(){try{const b=JSON.parse(localStorage.getItem('brunacci-calendar-bridge')||'null');if(b&&/^https:\/\/script\.google\.com\/macros\/s\/[A-Za-z0-9_-]+\/exec$/.test(b.url)&&/^[a-f0-9]{64}$/.test(b.key))this.bridge=b;}catch{}try{const s=JSON.parse(localStorage.getItem('brunacci-calendar-session')||sessionStorage.getItem('brunacci-calendar-session')||'null');if(s?.client===this.clientId()&&typeof s.token==='string'&&s.token&&Number.isFinite(s.expires)&&s.expires>Date.now()){this.token=s.token;this.expires=s.expires;this.remember();}else if(s){localStorage.removeItem('brunacci-calendar-session');sessionStorage.removeItem('brunacci-calendar-session');}}catch{}}
  remember(){try{localStorage.setItem('brunacci-calendar-session',JSON.stringify({client:this.clientId(),token:this.token,expires:this.expires}));localStorage.setItem('brunacci-calendar-connected','1');}catch{}}
  forget(){this.bridge=null;this.token='';this.expires=0;try{sessionStorage.removeItem('brunacci-calendar-session');localStorage.removeItem('brunacci-calendar-session');localStorage.removeItem('brunacci-calendar-connected');localStorage.removeItem('brunacci-calendar-bridge');}catch{}}
  connect(){
   if(!this.clientId())return Promise.reject(Error('Set a Google Calendar client ID under Calendar options first.'));
   if(!window.google?.accounts?.oauth2)return Promise.reject(Error('Calendar sign-in is loading. Try again.'));
   return new Promise((resolve,reject)=>{
-   const client=window.google.accounts.oauth2.initTokenClient({client_id:this.clientId(),scope:'https://www.googleapis.com/auth/calendar.events',callback:response=>{if(response.error){reject(Error(response.error));return;}this.token=response.access_token;this.expires=Date.now()+(Number(response.expires_in)||3600)*1000-60000;this.remember();resolve();},error_callback:()=>reject(Error('Calendar sign-in was cancelled.'))});
+   const client=window.google.accounts.oauth2.initTokenClient({client_id:this.clientId(),scope:'https://www.googleapis.com/auth/calendar.events',callback:response=>{if(response.error){reject(Error(response.error));return;}this.bridge=null;try{localStorage.removeItem('brunacci-calendar-bridge');}catch{}this.token=response.access_token;this.expires=Date.now()+(Number(response.expires_in)||3600)*1000-60000;this.remember();resolve();},error_callback:()=>reject(Error('Calendar sign-in was cancelled.'))});
    client.requestAccessToken({prompt:''});
   });
  }
@@ -54,7 +54,16 @@ export class GoogleCalendar{
  async put(id,payload){
   let old;try{old=await this.call('/'+id);}catch(e){if(e.status!==404&&e.status!==410)throw e;}
   if(old?.status==='cancelled')return this.call('?sendUpdates=all',{method:'POST',body:JSON.stringify({...payload,id:await eventID(id+JSON.stringify(payload))})});
-  if(old)return this.call('/'+id+'?sendUpdates=all',{method:'PATCH',body:JSON.stringify(payload)});
+  if(old){
+   if(payload.extendedProperties?.private?.brunacciKind==='shared'){
+    const sameGuest=old.attendees?.some(a=>a.email?.toLowerCase()===payload.attendees[0].email.toLowerCase());
+    const timeChanged=new Date(old.start?.dateTime).getTime()!==new Date(payload.start.dateTime).getTime()||new Date(old.end?.dateTime).getTime()!==new Date(payload.end.dateTime).getTime();
+    const patch={...payload};if(sameGuest)delete patch.attendees;
+    if(!timeChanged){delete patch.start;delete patch.end;}
+    return this.call('/'+id+'?sendUpdates='+(timeChanged||!sameGuest?'all':'none'),{method:'PATCH',body:JSON.stringify(patch)});
+   }
+   return this.call('/'+id+'?sendUpdates=all',{method:'PATCH',body:JSON.stringify(payload)});
+  }
   return this.call('?sendUpdates=all',{method:'POST',body:JSON.stringify({...payload,id})});
  }
  async remove(id){try{await this.call('/'+id+'?sendUpdates=all',{method:'DELETE'});}catch(e){if(e.status!==404&&e.status!==410)throw e;}}
@@ -77,7 +86,7 @@ export class GoogleCalendar{
     if(inv.status!=='cancelled'){await this.remove(inv.googleId);changes.push({kind:'invitations',record:{...inv,status:'cancelled',assignmentRemoved:true}});}
     continue;
    }
-   if(inv.status!=='cancelled'&&(effective==='needs-reconfirmation'||(inv.personEmail&&inv.personEmail!==person.email)||(inv.jobTitle&&inv.jobTitle!==job.title))){
+   if(inv.status!=='cancelled'&&(effective==='needs-reconfirmation'||(inv.personEmail&&inv.personEmail!==person.email))){
     const updated=await this.invite({id:inv.id,eventId:inv.eventId,contractorId:inv.contractorId},state);
     changes.push({kind:'invitations',record:updated.invitation});continue;
    }
@@ -85,8 +94,9 @@ export class GoogleCalendar{
    let remote;try{remote=await this.call('/'+inv.googleId);}catch(e){if(e.status===404||e.status===410){if(inv.status!=='cancelled')changes.push({kind:'invitations',record:{...inv,status:'cancelled'}});continue;}throw e;}
    const status=remote.status==='cancelled'?'cancelled':responseStatus(remote.attendees?.find(a=>a.email?.toLowerCase()===person?.email?.toLowerCase())?.responseStatus);
    const address=job.address||'';
-   if(status!=='cancelled'&&inv.address!==address&&!this.bridge)await this.call('/'+inv.googleId+'?sendUpdates=none',{method:'PATCH',body:JSON.stringify({location:address})});
-   if(status!==inv.status||inv.address!==address)changes.push({kind:'invitations',record:{...inv,status,address}});
+   const metadata={};if(inv.address!==address)metadata.location=address;if(inv.jobTitle&&inv.jobTitle!==job.title)metadata.summary=requestPayload(event,job,person,inv.id).summary;
+   if(status!=='cancelled'&&Object.keys(metadata).length)await this.call('/'+inv.googleId+'?sendUpdates=none',{method:'PATCH',body:JSON.stringify(metadata)});
+   if(status!==inv.status||Object.keys(metadata).length)changes.push({kind:'invitations',record:{...inv,status,address,jobTitle:job.title}});
   }
   const known=new Map(Object.values(state.invitations||{}).map(i=>[i.eventId+':'+i.contractorId,i]));
   for(const event of Object.values(state.events||{})){

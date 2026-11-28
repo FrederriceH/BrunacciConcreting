@@ -3,7 +3,7 @@ import {spawn} from 'node:child_process';
 import {mkdir} from 'node:fs/promises';
 import {chromium,webkit} from 'playwright';
 import sharp from 'sharp';
-async function attachConnection(target){await target.route('https://photon.komoot.io/**',route=>route.fulfill({json:{features:[]}}));}
+async function attachConnection(target){await target.route('https://portal.spatial.nsw.gov.au/**',route=>route.fulfill({json:{features:[]}}));await target.route('https://mapsq.six.nsw.gov.au/**',route=>route.fulfill({json:{addressResult:{addresses:[]}}}));await target.route('https://photon.komoot.io/**',route=>route.fulfill({json:{features:[]}}));}
 const fixturePNG=await sharp({create:{width:20,height:20,channels:3,background:'#999999'}}).png().toBuffer();
 let server;
 async function startServer(){server=spawn(process.execPath,['scripts/serve.mjs'],{stdio:['ignore','pipe','inherit']});await new Promise((resolve,reject)=>{server.stdout.once('data',resolve);server.once('error',reject);});}
@@ -44,7 +44,7 @@ try{
   // Multi-day selection is enabled by default.
   const firstDate=await page.locator('.day:not(.dim)').first().getAttribute('data-day');
   await page.locator('[data-day="'+firstDate+'"]').click();
-  await page.locator('[data-action="next-month"]').click();
+  await page.locator('[data-action="next-month"]').click();await page.locator('.month-outgoing').waitFor({state:'hidden'});
   const secondDate=await page.locator('.day:not(.dim)').first().getAttribute('data-day');
   await page.locator('[data-day="'+secondDate+'"]').click();
   assert.match(await page.locator('.selection-bar').innerText(),/2 days selected/);
@@ -57,7 +57,7 @@ try{
   const beforeMonth=await page.locator('.toolbar h2').innerText();
   await page.locator('.calendar').dispatchEvent('touchstart',{touches:[{identifier:0,clientX:300,clientY:250}]});
   await page.locator('.calendar').dispatchEvent('touchend',{changedTouches:[{identifier:0,clientX:100,clientY:260}]});
-  assert.notEqual(await page.locator('.toolbar h2').innerText(),beforeMonth);
+  assert.notEqual(await page.locator('.toolbar h2').innerText(),beforeMonth);assert.ok(await page.locator('.calendar').evaluate(el=>el.getAnimations({subtree:true}).some(a=>a.playState==='running')),'Swipe visibly animates both month grids');await page.locator('.month-outgoing').waitFor({state:'hidden'});
   await page.locator('[data-view="jobs"]').click();await page.locator('[data-action="open-job"]').click();
   await page.locator('[data-tab="expenses"]').click();await page.locator('[data-action="new-expense"]').click();
   await page.locator('[name="title"]').fill('Pat labour');await page.locator('[name="amount"]').fill('450');
@@ -127,7 +127,16 @@ try{
   await page.locator('[data-view="more"]').click();await page.locator('[data-action="login"]').first().click();
   await page.locator('[name="token"]').fill('test-key');
   await page.getByRole('button',{name:'Connect',exact:true}).click();await page.locator('#modal').waitFor({state:'hidden'});
-  await page.getByRole('button',{name:'Backed up',exact:true}).waitFor();
+  await page.getByText('Backed up',{exact:true}).waitFor();
+  // A response arriving through backup/refresh appears once and can be marked read.
+  const backed=backupFiles.get('backup/state.json'),payload=JSON.parse(Buffer.from(backed.content,'base64').toString()),event=Object.values(payload.state.events)[0],person=event.contractorIds[0];
+  payload.state.invitations.response={id:'response',eventId:event.id,jobId:event.jobId,contractorId:person,status:'confirmed',start:event.start,end:event.end,address:payload.state.jobs[event.jobId].address,createdAt:new Date().toISOString(),version:1};
+  backed.content=Buffer.from(JSON.stringify(payload)).toString('base64');backed.sha=String(++revision);
+  await page.getByRole('button',{name:'Refresh',exact:true}).click();await page.locator('.notification-count').waitFor();
+  await page.getByRole('button',{name:'Notifications',exact:true}).click();assert.match(await page.locator('main').innerText(),/Pat Worker accepted/);
+  await page.getByRole('button',{name:'Mark all read',exact:true}).click();await page.locator('.notification-count').waitFor({state:'hidden'});
+  for(const width of [320,390,430]){await page.setViewportSize({width,height:844});await page.locator('[data-view="calendar"]').click();assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);await page.waitForTimeout(300);await page.screenshot({path:'screenshots/'+name+'-calendar-'+width+'.png',fullPage:true});}
+  await page.setViewportSize({width:390,height:844});await page.locator('[data-view="more"]').click();
   // Sharing uses a subscription file; no Google client ID or token form.
   await page.locator('[data-action="feeds"]').click();await page.locator('[data-action="create-feed"]').click();
   await page.getByRole('button',{name:'Create link',exact:true}).click();
@@ -152,6 +161,11 @@ try{
   await fresh.locator('[data-tab="photos"]').click();await fresh.waitForFunction(()=>document.querySelector('[data-file]')?.naturalWidth>0,undefined,{timeout:15000});
   console.log(name+': replacement phone restored jobs and photo from private GitHub API');
   await restored.close();
+  await page.locator('[data-view="jobs"]').click();await page.locator('[data-action="open-job"]').click();await page.locator('[data-action="edit-job-current"]').click();
+  page.once('dialog',d=>d.dismiss());await page.getByRole('button',{name:'Cancel job',exact:true}).click();await page.getByRole('heading',{name:'Edit job',exact:true}).waitFor();
+  page.once('dialog',d=>d.accept());await page.getByRole('button',{name:'Cancel job',exact:true}).click();await page.locator('#modal').waitFor({state:'hidden'});
+  await page.locator('[data-tab="bookings"]').click();assert.equal(await page.locator('.event-row').count(),0);
+  await page.locator('[data-action="edit-job-current"]').click();page.once('dialog',d=>d.accept());await page.getByRole('button',{name:'Delete job',exact:true}).click();await page.locator('#modal').waitFor({state:'hidden'});await page.getByRole('heading',{name:'No jobs yet',exact:true}).waitFor();
 
   assert.deepEqual(errors,[]);
   console.log(name+': offline create/edit/reload, contractors, booking, expenses and photo persistence passed');
