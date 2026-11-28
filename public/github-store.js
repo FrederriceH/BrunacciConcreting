@@ -34,9 +34,9 @@ export class GitHubBackup {
    }catch(error){if(![409,422].includes(error.status)||attempt===3)throw error;}
   }
  }
- async putFile(id,blob){
+ async putFile(id,blob,category='photo'){
   if(blob.size>8388608)throw Error('Files must be smaller than 8 MB.');
-  const path='photos/'+id;
+  const path=(category==='invoice'?'invoices/':'photos/')+id;
   try{await this.call(this.fileURL(path));return;}catch(e){if(e.status!==404)throw e;}
   await this.call(this.root+'/contents/'+path,{method:'PUT',body:JSON.stringify({message:'Back up job photo or document',content:encode64(new Uint8Array(await blob.arrayBuffer())),branch:this.branch})});
  }
@@ -50,5 +50,5 @@ export class GitHubBackup {
    try{await this.call(this.root+'/contents/'+path,{method:content===null?'DELETE':'PUT',body:JSON.stringify({message:content===null?'Remove shared calendar':'Update shared calendar',branch:this.branch,...(old?{sha:old.sha}:{}),...(content===null?{}:{content:encode64(enc.encode(content))})})});return;}catch(e){if(![409,422].includes(e.status)||attempt===2)throw e;}
   }
  }
- async getFile(id,type){const response=await this.call(this.fileURL('photos/'+id),{},true);return new Blob([await response.arrayBuffer()],{type:type||'application/octet-stream'});}
+ async getFile(id,type,storagePath){const path=storagePath&&/^(photos|invoices)\/[a-zA-Z0-9_-]+$/.test(storagePath)?storagePath:'photos/'+id;const response=await this.call(this.fileURL(path),{},true);return new Blob([await response.arrayBuffer()],{type:type||'application/octet-stream'});}
 }

@@ -46,3 +46,7 @@ test('saved session survives restarts and only an actual Google rejection signs 
  const wrong=new GoogleCalendar(()=>'other-client');wrong.restore();assert.equal(wrong.connected,false);a.expires=Date.now()-1000;a.remember();const expired=new GoogleCalendar(()=>'client',async()=>Response.json({error:{message:'Invalid credentials'}},{status:401}));expired.restore();assert.equal(expired.connected,true);await assert.rejects(expired.call('?maxResults=1'),/Reconnect/);assert.equal(expired.connected,false);assert.equal(expired.remembered,true);
  }finally{globalThis.localStorage=oldLocal;globalThis.sessionStorage=oldSession;}
 });
+
+test('self confirmations are marked automatic and do not create acceptance notifications',async()=>{
+ const {notifyResponse}=await import('../public/domain.js');const {client,remote}=calendar(),s=fixture();const sent=await client.invite({id:'i',eventId:'e',contractorId:'c'},s);s.invitations.i=sent.invitation;Object.assign(remote.get(sent.invitation.googleId),{organizer:{self:true,email:s.contractors.c.email},attendees:[]});const changes=await client.synchronize(s),record=changes[0].record;assert.equal(record.status,'confirmed');assert.equal(record.autoConfirmed,true);assert.equal(notifyResponse(record,'pending'),false);assert.equal(notifyResponse({status:'confirmed'},'pending'),true);assert.equal(notifyResponse({status:'declined'},'pending'),true);
+});

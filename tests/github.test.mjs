@@ -45,3 +45,7 @@ test('revision races are retried against the newest backup',async()=>{
  const fetcher=async(url,options)=>{if(options.method==='PUT'&&url.endsWith('/backup/state.json')&&race){race=false;await new GitHubBackup(config,gh.fetcher).sync([change('Other job',0,'other')]);return Response.json({message:'Conflict'},{status:409});}return gh.fetcher(url,options);};
  const result=await new GitHubBackup(config,fetcher).sync([change('Our job')]);assert.equal(result.state.jobs.other.title,'Other job');assert.equal(result.state.jobs.j.title,'Our job');
 });
+
+test('new invoices back up in their own folder, while legacy invoices remain readable from photos',async()=>{
+ const gh=github(),store=new GitHubBackup(config,gh.fetcher),blob=new Blob(['receipt bytes'],{type:'application/pdf'});await store.putFile('receipt',blob,'invoice');assert.ok(gh.files.has('invoices/receipt'));assert.equal(gh.files.has('photos/receipt'),false);assert.equal(await(await store.getFile('receipt','application/pdf','invoices/receipt')).text(),'receipt bytes');await store.putFile('legacy',blob);assert.equal(await(await store.getFile('legacy','application/pdf')).text(),'receipt bytes');
+});

@@ -37,7 +37,7 @@ export function validate(kind,record){
     if(!['excavate','prep','pour','other'].includes(record.type))throw Error('Choose an event type.');
     if(!Array.isArray(record.contractorIds))throw Error('Invalid crew.');
   }
-  for(const field of ['area','depth','volume','bookedVolume','amount','rate','waste','concretePrice']){
+  for(const field of ['area','depth','volume','bookedVolume','amount','rate','waste','concretePrice','quotePrice']){
     if(record[field]!==undefined&&record[field]!==''&&(!Number.isFinite(Number(record[field]))||Number(record[field])<0))throw Error('Amounts and dimensions must be positive.');
   }
   return record;
@@ -109,9 +109,12 @@ export function jobCosts(state,jobId){
  }
  const crew=[...days.values()].sort((a,b)=>a.date.localeCompare(b.date)||a.title.localeCompare(b.title));
  const concrete=job?.concreteBooked?[{id:'concrete:'+jobId,title:job.supplier||'Concrete delivery',category:'Concrete booking',date:job.bookedTime?.slice(0,10)||'',amount:Number(job.concretePrice)||0,automatic:true}]:[];
- const items=[...crew,...concrete,...manual];return {items,crew,concrete,total:Math.round(items.reduce((n,e)=>n+Number(e.amount||0),0)*100)/100};
+ const items=[...crew,...concrete,...manual],total=Math.round(items.reduce((n,e)=>n+Number(e.amount||0),0)*100)/100,quote=job?.quotePrice!=null&&job.quotePrice!==''?Number(job.quotePrice):null;return {items,crew,concrete,total,quote,surplus:quote===null?null:Math.round((quote-total)*100)/100};
 }
 export function jobPoint(job){
  if(job.lat===null||job.lng===null||job.lat===undefined||job.lng===undefined||String(job.lat).trim()===''||String(job.lng).trim()==='')return null;
  const lat=Number(job.lat),lng=Number(job.lng);return Number.isFinite(lat)&&Number.isFinite(lng)&&Math.abs(lat)<=90&&Math.abs(lng)<=180?[lat,lng]:null;
 }
+
+export function isSelfConfirmation(remote,email){return remote.status!=='cancelled'&&((remote.organizer?.self&&String(remote.organizer.email).toLowerCase()===String(email).toLowerCase())||!!remote.attendees?.some(a=>a.self&&String(a.email).toLowerCase()===String(email).toLowerCase()));}
+export function notifyResponse(invite,previous){return !invite.autoConfirmed&&previous!==invite.status&&['confirmed','declined'].includes(invite.status);}

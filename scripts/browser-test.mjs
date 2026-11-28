@@ -33,14 +33,16 @@ try{
   await page.locator('[name="title"]').fill('Test driveway');
   await page.locator('[name="address"]').fill('1 Work Road, Sydney');
   await page.locator('[name="area"]').fill('100');await page.locator('[name="depth"]').fill('100');
-  await page.locator('[name="notes"]').fill('Saved offline note');
+  await page.locator('[name="notes"]').fill('Saved offline note');await page.locator('[name="quotePrice"]').fill('10000');
   await page.getByRole('button',{name:'Save job',exact:true}).click();await page.locator('#modal').waitFor({state:'hidden'});
+  assert.ok(await page.locator('.job-overview').evaluate(el=>el.getBoundingClientRect().bottom<=innerHeight-65),'Job overview fits on an iPhone screen');
+  await page.locator('.job-money [data-action="expense-breakdown"]').first().click();await page.getByRole('heading',{name:'Expense breakdown',exact:true}).waitFor();assert.equal(await page.locator('#modal [data-action="new-expense"]').count(),1);await page.getByRole('button',{name:'Close',exact:true}).click();
   await page.locator('[data-action="book-concrete"]').click();
   await page.locator('[name="supplier"]').fill('Local Concrete');await page.locator('[name="bookedTime"]').fill('2026-12-02T07:00');await page.locator('[name="concretePrice"]').fill('2200');
   await page.getByRole('button',{name:'Save booking',exact:true}).click();await page.locator('#modal').waitFor({state:'hidden'});
   assert.equal(await page.locator('.job-title [aria-label="Concrete booked"]').count(),1);
-  await page.locator('[data-tab="expenses"]').click();assert.match(await page.locator('main').innerText(),/\$2,200.00/);
-  await page.locator('[data-tab="bookings"]').click();
+  await page.locator('.subnav [data-tab="expenses"]').click();assert.match(await page.locator('main').innerText(),/\$2,200.00/);
+  await page.locator('.subnav [data-tab="bookings"]').click();
   await page.locator('[data-action="new-event"]').click();
   await page.locator('[name="contractorIds"]').check();
   await page.getByRole('button',{name:'Save days',exact:true}).click();await page.locator('#modal').waitFor({state:'hidden'});
@@ -61,20 +63,26 @@ try{
   // Swiping changes month without selecting a day.
   const beforeMonth=await page.locator('.toolbar h2').innerText();
   await page.locator('.calendar').dispatchEvent('touchstart',{touches:[{identifier:0,clientX:300,clientY:250}]});
+  await page.locator('.calendar').dispatchEvent('touchmove',{touches:[{identifier:0,clientX:170,clientY:255}],cancelable:true});
+  assert.notEqual(await page.locator('.calendar .days').evaluate(el=>getComputedStyle(el).transform),'none','Calendar follows the finger during the swipe');
   await page.locator('.calendar').dispatchEvent('touchend',{changedTouches:[{identifier:0,clientX:100,clientY:260}]});
   assert.notEqual(await page.locator('.toolbar h2').innerText(),beforeMonth);assert.ok(await page.locator('.calendar').evaluate(el=>el.getAnimations({subtree:true}).some(a=>a.playState==='running')),'Swipe visibly animates both month grids');await page.locator('.month-outgoing').waitFor({state:'hidden'});
+  await page.emulateMedia({reducedMotion:'reduce'});await page.locator('[data-action="next-month"]').click();assert.ok(await page.locator('.calendar').evaluate(el=>el.getAnimations({subtree:true}).some(a=>a.effect.getKeyframes().some(k=>'opacity' in k))),'Reduce Motion still gets a fade transition');await page.locator('.month-outgoing').waitFor({state:'hidden'});await page.emulateMedia({reducedMotion:'no-preference'});
   await page.locator('[data-view="jobs"]').click();await page.locator('[data-action="open-job"]').click();
-  await page.locator('[data-tab="expenses"]').click();await page.locator('[data-action="new-expense"]').click();
+  await page.locator('.job-quick-actions [data-action="new-expense"]').click();
   await page.locator('[name="title"]').fill('Pat labour');await page.locator('[name="amount"]').fill('450');
+  const invoiceChooser=page.waitForEvent('filechooser');await page.locator('#scan-expense-invoice').click();assert.equal(await page.locator('#modal input[type=file]').getAttribute('capture'),'environment');await(await invoiceChooser).setFiles({name:'receipt.png',mimeType:'image/png',buffer:fixturePNG});await page.locator('#expense-invoices').getByText('receipt.png',{exact:true}).waitFor();
   await page.getByRole('button',{name:'Save',exact:true}).click();await page.locator('#modal').waitFor({state:'hidden'});
-  assert.match(await page.locator('main').innerText(),/\$450.00/);
-  await page.locator('[data-tab="photos"]').click();
+  await page.locator('.subnav [data-tab="expenses"]').first().click();assert.match(await page.locator('main').innerText(),/\$450.00/);
+  await page.locator('.subnav [data-tab="invoices"]').first().click();await page.getByText('receipt.png',{exact:false}).first().waitFor();
+  await page.locator('.subnav [data-tab="photos"]').click();
   await page.evaluate(()=>document.addEventListener('change',e=>{if(e.target.type==='file')console.log('FILE: change '+e.target.files.length);},true));
   const chooser=page.waitForEvent('filechooser');await page.locator('[data-action="add-file"][data-category="photo"]').click();
   await (await chooser).setFiles({name:'site.png',mimeType:'image/png',buffer:fixturePNG});
   console.log(name+' file inputs:',await page.locator('input[type=file]').evaluateAll(xs=>xs.map(x=>({files:x.files?.length,connected:x.isConnected}))));
   await page.getByText('site.png',{exact:false}).first().waitFor();
-  console.log(name+': saved booking, expense and photo; waiting for offline cache');
+  assert.equal(await page.locator('main').getByText('receipt.png',{exact:false}).count(),0,'Invoice is absent from job photos');
+  console.log(name+': saved booking, expense, scanned invoice and photo; waiting for offline cache');
   await page.evaluate(async()=>{await Promise.race([navigator.serviceWorker.ready,new Promise((_,reject)=>setTimeout(()=>reject(Error('Service worker did not become ready')),10000))]);});
   await reload();await page.locator('[data-view="jobs"]').waitFor();
   console.log(name+': switching offline');
@@ -90,7 +98,7 @@ try{
   await page.locator('[name="notes"]').fill('Edited with no reception');await page.getByRole('button',{name:'Save job',exact:true}).click();await page.locator('#modal').waitFor({state:'hidden'});
   await reload();await page.locator('[data-view="jobs"]').click();await page.locator('[data-action="open-job"]').click();
   assert.match(await page.locator('main').innerText(),/Edited with no reception/);
-  await page.locator('[data-tab="photos"]').click();await page.locator('[data-file]').waitFor();
+  await page.locator('.subnav [data-tab="photos"]').click();await page.locator('[data-file]').waitFor();
   await page.waitForFunction(()=>document.querySelector('[data-file]')?.naturalWidth>0,undefined,{timeout:15000});
   await page.screenshot({path:'screenshots/'+name+'-offline.png',fullPage:true});
   assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true,'No horizontal overflow');
@@ -158,7 +166,7 @@ try{
   const ics=Buffer.from(calendarFile.content,'base64').toString();assert.match(ics,/Sam - Work/);assert.doesNotMatch(ics,/Test driveway|Pat Worker|Edited with no reception/);
   await page.getByRole('button',{name:'Close',exact:true}).click();
   assert.equal([...backupFiles.keys()].some(k=>/^app:(backup|photos)\//.test(k)),false,'Business data stays in the backup repository');
-  assert.ok(backupFiles.has('backup/state.json'));assert.ok([...backupFiles.keys()].some(k=>k.startsWith('photos/')));
+  assert.ok(backupFiles.has('backup/state.json'));assert.ok([...backupFiles.keys()].some(k=>k.startsWith('photos/')));assert.ok([...backupFiles.keys()].some(k=>k.startsWith('invoices/')));
   const restored=await browser.newContext({viewport:{width:390,height:844},isMobile:true,hasTouch:true});
   await attachConnection(restored);
   await attachBackup(restored);
@@ -169,13 +177,14 @@ try{
   await fresh.getByRole('button',{name:'Connect',exact:true}).click();await fresh.locator('#modal').waitFor({state:'hidden'});
   await fresh.locator('[data-view="jobs"]').click();await fresh.locator('[data-action="open-job"]').click();
   assert.match(await fresh.locator('main').innerText(),/Edited with no reception/);
-  await fresh.locator('[data-tab="photos"]').click();await fresh.waitForFunction(()=>document.querySelector('[data-file]')?.naturalWidth>0,undefined,{timeout:15000});
-  console.log(name+': replacement phone restored jobs and photo from private GitHub API');
+  await fresh.locator('.subnav [data-tab="photos"]').click();await fresh.waitForFunction(()=>document.querySelector('[data-file]')?.naturalWidth>0,undefined,{timeout:15000});
+  await fresh.locator('.subnav [data-tab="invoices"]').first().click();await fresh.waitForFunction(()=>document.querySelector('[data-file]')?.naturalWidth>0,undefined,{timeout:15000});assert.match(await fresh.locator('main').innerText(),/receipt.png/);
+  console.log(name+': replacement phone restored jobs, photo and separate invoice from private GitHub API');
   await restored.close();
   await page.locator('[data-view="jobs"]').click();await page.locator('[data-action="open-job"]').click();await page.locator('[data-action="edit-job-current"]').click();
   page.once('dialog',d=>d.dismiss());await page.getByText('Manage job',{exact:true}).click();await page.getByRole('button',{name:'Cancel job',exact:true}).click();await page.getByRole('heading',{name:'Edit job',exact:true}).waitFor();
   page.once('dialog',d=>d.accept());await page.getByRole('button',{name:'Cancel job',exact:true}).click();await page.locator('#modal').waitFor({state:'hidden'});
-  await page.locator('[data-tab="bookings"]').click();assert.equal(await page.locator('.event-row').count(),0);
+  await page.locator('.subnav [data-tab="bookings"]').click();assert.equal(await page.locator('.event-row').count(),0);
   await page.locator('[data-action="edit-job-current"]').click();page.once('dialog',d=>d.accept());await page.getByText('Manage job',{exact:true}).click();await page.getByRole('button',{name:'Delete job',exact:true}).click();await page.locator('#modal').waitFor({state:'hidden'});await page.getByRole('heading',{name:'No jobs yet',exact:true}).waitFor();
 
   // Install an actual new worker while a form is open: retain the draft, reload on close.

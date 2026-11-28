@@ -3,7 +3,7 @@ import {GitHubBackup} from './github-store.js';
 import {BACKUP_REPOSITORY,APP_REPOSITORY,queueMissingRecords,retireOldConnection} from './connection.js';
 import {AddressSearch,strongAddress} from './addresses.js';
 import {GoogleCalendar,googleEventURL} from './google-calendar.js';
-import {emptyState,live,DEFAULT_SETTINGS,estimateVolume,validate,queueChange,integrateSync,calendarICS,invitationStatus,jobRemovalChanges,jobCosts,jobPoint} from './domain.js';
+import {emptyState,live,DEFAULT_SETTINGS,estimateVolume,validate,queueChange,integrateSync,calendarICS,invitationStatus,jobRemovalChanges,jobCosts,jobPoint,notifyResponse} from './domain.js';
 const $=s=>document.querySelector(s),app=$('#app'),modal=$('#modal');
 const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const uid=()=>crypto.randomUUID(),money=n=>new Intl.NumberFormat('en-AU',{style:'currency',currency:'AUD'}).format(Number(n)||0);
@@ -21,9 +21,10 @@ let syncTask=null;
 const headerIcons={refresh:'<path d="M20 11a8 8 0 1 0-2 6"/><path d="M20 4v7h-7"/>',bell:'<path d="M18 8a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9M10 21h4"/>'};
 const headerIcon=name=>'<svg viewBox="0 0 24 24" aria-hidden="true">'+headerIcons[name]+'</svg>';
 const addressSearch=new AddressSearch();
-let monthAnimating=false,pendingRender=false;
+let monthAnimating=false,pendingRender=false,swipeOffset=0;
+let planningJobId=null;
 let selectingDays=true,selectedDays=new Set(),swipeStart=null,suppressDayClickUntil=0,monthMotion=0,photoSelection=null;
-let db,box,view='calendar',jobId=null,jobTab='details',selected=today(),month=selected.slice(0,7),filter='',statusFilter='active',galleryFilter='',syncing=false,server={configured:false},syncError='',calendarError='',mapObject,photoURLs=new Map(),serverChecked=false;
+let db,box,view='calendar',jobId=null,jobTab='details',selected=today(),month=selected.slice(0,7),filter='',statusFilter='active',galleryFilter='',galleryCategory='photo',syncing=false,server={configured:false},syncError='',calendarError='',mapObject,photoURLs=new Map(),serverChecked=false;
 async function openDB(){return new Promise((resolve,reject)=>{const r=indexedDB.open('brunacci-v1',1);r.onupgradeneeded=()=>{r.result.createObjectStore('kv');r.result.createObjectStore('blobs');};r.onsuccess=()=>resolve(r.result);r.onerror=()=>reject(r.error);});}
 async function read(store,key){return new Promise((resolve,reject)=>{const r=db.transaction(store).objectStore(store).get(key);r.onsuccess=()=>{const value=r.result;resolve(store==='blobs'&&value?.bytes?new Blob([value.bytes],{type:value.type}):value);};r.onerror=()=>reject(r.error);});}
 let storageWrites=0,fileOperations=0;
@@ -64,13 +65,13 @@ function empty(title,action,label){return '<div class="card empty"><h2>'+title+'
 function syncLabel(){if(!navigator.onLine)return 'Offline · '+countPending()+' pending';if(syncing)return 'Syncing…';if(syncError)return 'Sync needs attention';if(!box.github)return 'On this phone';return countPending()?countPending()+' pending':'Backed up';}
 function nav(){return '<nav class="nav" aria-label="Main">'+Object.entries({calendar:'Calendar',jobs:'Jobs',crew:'Contractors',gallery:'Photos',more:'More'}).map(([id,label])=>'<button data-view="'+id+'" class="'+((view===id||(id==='jobs'&&view==='job')||(id==='more'&&view==='map'))?'active':'')+'"><svg viewBox="0 0 24 24" aria-hidden="true">'+icons[id]+'</svg>'+label+'</button>').join('')+'</nav>';}
 function render(){
- if(monthAnimating){pendingRender=true;return;}
+ if(monthAnimating||swipeStart&&swipeOffset){pendingRender=true;return;}
  if(!box)return;
  if(!box.usingLocal&&!box.email){app.innerHTML='<main class="welcome"><img src="./assets/logo.png" alt="Brunacci Concreting"><h1>Brunacci Concreting</h1><div class="card"><button class="full" data-action="login">Connect backup</button><button class="ghost full" style="margin-top:12px" data-action="start-local">Use on this phone</button></div></main>';return;}
  const pages={calendar:calendarPage,jobs:jobsPage,crew:crewPage,gallery:galleryPage,job:jobPage,more:morePage,map:mapPage,notifications:notificationsPage};
  app.innerHTML='<header class="topbar"><div class="brand"><img src="./assets/logo.png" alt="Brunacci Concreting"></div><div class="top-actions"><span class="sync-status '+(syncError||!navigator.onLine?'warn':'')+'">'+esc(syncLabel())+'</span><button class="top-icon" data-action="refresh" aria-label="Refresh" title="Refresh" '+(syncing?'disabled':'')+'>'+headerIcon('refresh')+'</button><button class="top-icon" data-view="notifications" aria-label="Notifications" title="Notifications">'+headerIcon('bell')+(unreadCount()?'<span class="notification-count">'+Math.min(unreadCount(),99)+'</span>':'')+'</button></div></header><main class="workspace">'+(box.conflicts.length?'<div class="notice"><button class="secondary" data-action="conflicts">'+box.conflicts.length+' conflicting edit(s) · Review</button></div>':'')+(pages[view]||jobsPage)()+'</main>'+nav();
  for(const image of app.querySelectorAll('.brand img,.welcome img'))image.onerror=()=>{image.style.display='none';image.parentElement.append('Brunacci Concreting');};
- if(view==='gallery'||view==='job'&&jobTab==='photos')void loadThumbnails();
+ if(view==='gallery'||view==='job'&&['photos','invoices'].includes(jobTab))void loadThumbnails();
  if(view==='map'){setTimeout(makeMap,0);if(!resolveAddresses.running)void resolveAddresses();}
 }
 function unreadCount(){return (box.notifications||[]).filter(n=>!n.read).length;}
@@ -78,7 +79,7 @@ function collectNotifications(b){
  b.responseSeen||={};b.notifications||=[];
  for(const i of Object.values(b.state.invitations||{})){
   const previous=b.responseSeen[i.id];b.responseSeen[i.id]=i.status;
-  if(previous===i.status||!['confirmed','declined'].includes(i.status))continue;
+  if(i.autoConfirmed){b.notifications=b.notifications.filter(n=>!(n.eventId===i.eventId&&n.person===(b.state.contractors[i.contractorId]?.name||'Contractor')));continue;}if(!notifyResponse(i,previous))continue;
   const event=b.state.events[i.eventId],job=b.state.jobs[i.jobId||event?.jobId],person=b.state.contractors[i.contractorId];
   b.notifications.unshift({id:uid(),eventId:i.eventId,jobId:job?.id,person:person?.name||'Contractor',job:job?.title||'Job',date:event?.start?.slice(0,10)||i.start?.slice(0,10)||'',status:i.status,at:new Date().toISOString(),read:false});
  }
@@ -99,22 +100,24 @@ function changeMonth(delta){
  const previous=$('.calendar .days')?.cloneNode(true),[y,m]=month.split('-').map(Number),d=new Date(y,m-1+delta,1,12);
  month=d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0');selected=month+'-01';monthMotion=0;render();
  const current=$('.calendar .days'),stage=$('.calendar');
- if(!previous||!current||!current.animate||matchMedia('(prefers-reduced-motion: reduce)').matches)return;
- monthAnimating=true;suppressDayClickUntil=Date.now()+300;stage.style.position='relative';previous.className='days month-outgoing';previous.setAttribute('aria-hidden','true');previous.inert=true;previous.style.cssText='position:absolute;left:0;width:100%;pointer-events:none;top:'+current.offsetTop+'px';stage.append(previous);
- const options={duration:280,easing:'cubic-bezier(.22,.61,.36,1)',fill:'both'};
- const outgoing=previous.animate([{transform:'translateX(0)'},{transform:'translateX('+(-delta*100)+'%)'}],options),incoming=current.animate([{transform:'translateX('+(delta*100)+'%)'},{transform:'translateX(0)'}],options);
+ if(!previous||!current||!current.animate)return;
+ monthAnimating=true;suppressDayClickUntil=Date.now()+450;stage.style.position='relative';previous.className='days month-outgoing';previous.setAttribute('aria-hidden','true');previous.inert=true;previous.style.cssText='position:absolute;left:0;width:100%;pointer-events:none;top:'+current.offsetTop+'px';stage.append(previous);
+ const reduced=matchMedia('(prefers-reduced-motion: reduce)').matches,offset=swipeOffset,width=current.getBoundingClientRect().width;swipeOffset=0;previous.style.transform='none';current.style.transform='none';
+ const options={duration:reduced?160:360,easing:'cubic-bezier(.22,.61,.36,1)',fill:'both'};
+ const outgoing=previous.animate(reduced?[{opacity:1},{opacity:0}]:[{transform:'translateX('+offset+'px)'},{transform:'translateX('+(-delta*width)+'px)'}],options),incoming=current.animate(reduced?[{opacity:0},{opacity:1}]:[{transform:'translateX('+(delta*width+offset)+'px)'},{transform:'translateX(0)'}],options);
  Promise.allSettled([outgoing.finished,incoming.finished]).then(()=>{previous.remove();incoming.cancel();monthAnimating=false;if(pendingRender){pendingRender=false;render();}});
+
 }
 function calendarPage(){
  const [year,mo]=month.split('-').map(Number),first=new Date(year,mo-1,1,12),offset=(first.getDay()+6)%7;
  const days=Array.from({length:42},(_,i)=>{const d=new Date(year,mo-1,i-offset+1,12),key=[d.getFullYear(),String(d.getMonth()+1).padStart(2,'0'),String(d.getDate()).padStart(2,'0')].join('-'),es=calendarEvents(key),active=selectingDays?selectedDays.has(key):key===selected;return '<button class="day '+(key.slice(0,7)!==month?'dim ':'')+(key===today()?'today ':'')+(active?'selected':'')+'" data-day="'+key+'" aria-pressed="'+active+'" aria-label="'+esc(dateLabel(key))+'"><span class="dayno">'+d.getDate()+'</span>'+es.slice(0,2).map(e=>'<span class="cal-event '+e.type+'" title="'+esc(box.state.jobs[e.jobId]?.title)+'">'+esc(box.state.jobs[e.jobId]?.title)+'</span>').join('')+(es.length>2?'<small>+'+(es.length-2)+'</small>':'')+'</button>';}).join('');
  const previewDays=selectedDays.size?[...selectedDays].sort():[selected];
  const preview=previewDays.map(day=>{const events=calendarEvents(day);return '<section class="schedule-list"><div class="row between"><h2>'+esc(dateLabel(day))+'</h2><button class="ghost" data-action="new-event" data-date="'+day+'">+ Day</button></div>'+events.map(eventCard).join('')+(events.length?'':'<p class="muted">No jobs scheduled</p>')+'</section>';}).join('');
- return (googleCalendar?.remembered&&!googleCalendar.connected?'<div class="notice row between"><span>Reconnect Google to send calendar changes.</span><button data-action="connect-calendar">Reconnect Google</button></div>':'')+header('Calendar','',selectedDays.size?'cancel-selection':'',selectedDays.size?'Clear':'')+'<div class="toolbar row between calendar-toolbar"><button class="ghost" data-action="prev-month" aria-label="Previous month">‹</button><h2 style="margin:0">'+first.toLocaleDateString('en-AU',{month:'long',year:'numeric'})+'</h2><button class="ghost" data-action="next-month" aria-label="Next month">›</button><button class="secondary" data-action="today">Today</button></div><div class="calendar"><div class="weekdays">'+['MON','TUE','WED','THU','FRI','SAT','SUN'].map(d=>'<span>'+d+'</span>').join('')+'</div><div class="days '+(monthMotion>0?'slide-next':monthMotion<0?'slide-prev':'')+'">'+days+'</div></div><div class="selection-bar"><b>'+selectedDays.size+' '+(selectedDays.size===1?'day':'days')+' selected</b><button data-action="plan-days" '+(!selectedDays.size?'disabled':'')+' aria-label="Continue">Assign days</button></div>'+preview;
+ return (googleCalendar?.remembered&&!googleCalendar.connected?'<div class="notice row between"><span>Reconnect Google to send calendar changes.</span><button data-action="connect-calendar">Reconnect Google</button></div>':'')+header('Calendar',planningJobId?box.state.jobs[planningJobId]?.title||'':'',selectedDays.size?'cancel-selection':'',selectedDays.size?'Clear':'')+'<div class="toolbar row between calendar-toolbar"><button class="ghost" data-action="prev-month" aria-label="Previous month">‹</button><h2 style="margin:0">'+first.toLocaleDateString('en-AU',{month:'long',year:'numeric'})+'</h2><button class="ghost" data-action="next-month" aria-label="Next month">›</button><button class="secondary" data-action="today">Today</button></div><div class="calendar"><div class="weekdays">'+['MON','TUE','WED','THU','FRI','SAT','SUN'].map(d=>'<span>'+d+'</span>').join('')+'</div><div class="days '+(monthMotion>0?'slide-next':monthMotion<0?'slide-prev':'')+'">'+days+'</div></div><div class="selection-bar"><b>'+selectedDays.size+' '+(selectedDays.size===1?'day':'days')+' selected</b><button data-action="plan-days" '+(!selectedDays.size?'disabled':'')+' aria-label="Continue">Assign days</button></div>'+preview;
 }
 function dayPlanner(dates=[selected],forceNew=false){
  dates=[...dates].sort();const jobs=live(box.state,'jobs').filter(j=>!['cancelled','complete'].includes(j.status));
- dialog(dates.length===1?dateLabel(dates[0]):'Plan '+dates.length+' days','<form>'+selectField('Job','planJob',forceNew||!jobs.length?'new':view==='job'?jobId:jobs[0].id,[['new','+ New job'],...jobs.map(j=>[j.id,j.title])])+'<div id="plan-new-job">'+field('Job name','title','','text','maxlength="180"')+field('Address','address','','text','autocomplete="off"')+'<div id="address-results"></div></div><div class="day-plan-list">'+dates.map((date,i)=>'<div class="plan-day"><b>'+esc(dateLabel(date))+'</b>'+selectField('Work','type-'+i,i===dates.length-1&&dates.length>1?'pour':'prep',[['excavate','Excavate'],['prep','Prep'],['pour','Pour']])+'</div>').join('')+'</div><div class="grid2 form-grid"><div>'+field('Start','startTime','07:00','time','required')+'</div><div>'+field('Finish','endTime','15:00','time','required')+'</div></div><label>Contractors · all selected days</label>'+live(box.state,'contractors').map(c=>check(c.name,'contractorIds',false,c.id)).join('')+formEnd('Save days'));
+ dialog(dates.length===1?dateLabel(dates[0]):'Plan '+dates.length+' days','<form>'+selectField('Job','planJob',forceNew||!jobs.length?'new':planningJobId|| (view==='job'?jobId:jobs[0].id),[['new','+ New job'],...jobs.map(j=>[j.id,j.title])])+'<div id="plan-new-job">'+field('Job name','title','','text','maxlength="180"')+field('Address','address','','text','autocomplete="off"')+'<div id="address-results"></div></div><div class="day-plan-list">'+dates.map((date,i)=>'<div class="plan-day"><b>'+esc(dateLabel(date))+'</b>'+selectField('Work','type-'+i,i===dates.length-1&&dates.length>1?'pour':'prep',[['excavate','Excavate'],['prep','Prep'],['pour','Pour']])+'</div>').join('')+'</div><div class="grid2 form-grid"><div>'+field('Start','startTime','07:00','time','required')+'</div><div>'+field('Finish','endTime','15:00','time','required')+'</div></div><label>Contractors · all selected days</label>'+live(box.state,'contractors').map(c=>check(c.name,'contractorIds',false,c.id)).join('')+formEnd('Save days'));
  const choice=modal.querySelector('[name=planJob]'),newJob=$('#plan-new-job');const toggle=()=>{newJob.hidden=choice.value!=='new';modal.querySelector('[name=title]').required=choice.value==='new';};choice.onchange=toggle;toggle();
  const address=attachAddress(modal.querySelector('[name=address]'));
  onForm(async data=>{
@@ -123,13 +126,19 @@ function dayPlanner(dates=[selected],forceNew=false){
   const records=dates.map((date,i)=>({id:uid(),jobId:job,type:data.get('type-'+i),start:date+'T'+data.get('startTime'),end:date+'T'+data.get('endTime'),contractorIds:data.getAll('contractorIds')}));
   if(newRecord)validate('jobs',newRecord);for(const r of records)validate('events',r);
   await updateBox(b=>{for(const [kind,r] of [...(newRecord?[['jobs',newRecord]]:[]),...records.map(r=>['events',r])]){r.version=0;r.updatedAt=new Date().toISOString();b.pending=queueChange(b.pending,kind,r,null);b.state[kind][r.id]=r;}});
-  selectingDays=true;selectedDays.clear();selected=dates[0];month=selected.slice(0,7);view='calendar';render();void sync();
+  planningJobId=null;selectingDays=true;selectedDays.clear();selected=dates[0];month=selected.slice(0,7);view='calendar';render();void sync();
  });
 }
 function attachAddress(input,existing={}){
- const results=$('#address-results');let picked=existing.address===input.value&&existing.lat!==''&&existing.lat!=null?{address:existing.address,lat:existing.lat,lng:existing.lng,addressVerified:existing.addressVerified}:null,timer,request=0;
- input.oninput=()=>{picked=null;clearTimeout(timer);const n=++request;if(input.value.trim().length<5){results.innerHTML='';return;}timer=setTimeout(async()=>{try{const query=input.value.trim(),items=await addressSearch.search(query);if(n!==request||!input.isConnected)return;results.innerHTML=items.map((p,i)=>'<button type="button" class="address-option" data-address-index="'+i+'">'+esc(p.address)+'</button>').join('')+(items.length?'<small>'+esc(items[0].source||'© OpenStreetMap contributors')+'</small>':'<small>No exact address found. Your typed address will be kept; add the suburb or postcode to refine.</small>');results.querySelectorAll('button').forEach((button,i)=>button.onclick=()=>{picked=items[i];input.value=picked.address;results.innerHTML='';});}catch{results.innerHTML='';}},700);};
- return {async resolve(){clearTimeout(timer);request++;const value=input.value.trim();if(!value)return {address:'',lat:'',lng:'',addressPending:false,addressVerified:false};if(picked)return {...picked,addressPending:false};try{const candidates=await Promise.race([addressSearch.search(value),new Promise((_,reject)=>setTimeout(()=>reject(Error('Lookup pending')),2500))]),match=strongAddress(value,candidates);if(match)return {...match,addressPending:false};}catch{}return {address:value,lat:'',lng:'',addressPending:true,addressVerified:false};}};
+ const results=$('#address-results'),wrap=document.createElement('div');wrap.className='address-picker';input.before(wrap);wrap.append(input,results);results.className='address-results';results.id='address-results';input.setAttribute('role','combobox');input.setAttribute('aria-autocomplete','list');input.setAttribute('aria-controls','address-results');input.setAttribute('aria-expanded','false');input.setAttribute('autocorrect','off');input.spellcheck=false;results.setAttribute('role','listbox');
+ let picked=existing.address===input.value&&jobPoint(existing)?{address:existing.address,lat:existing.lat,lng:existing.lng,addressVerified:existing.addressVerified}:null,timer,request=0,latest=[],lastQuery='',active=-1;
+ const close=()=>{results.innerHTML='';input.setAttribute('aria-expanded','false');active=-1;input.removeAttribute('aria-activedescendant');};
+ const choose=p=>{picked=p;input.value=p.address;request++;close();};
+ const search=async n=>{const query=input.value.trim();lastQuery=query;results.innerHTML='<div class="address-searching">Finding address…</div>';input.setAttribute('aria-expanded','true');try{const items=await addressSearch.search(query,()=>n===request);if(n!==request||!input.isConnected||document.activeElement!==input)return;latest=items;results.innerHTML=items.slice(0,4).map((p,i)=>'<button type="button" role="option" id="address-choice-'+i+'" class="address-option" data-address-index="'+i+'">'+esc(p.address)+'</button>').join('')+(items.length?'':'<div class="address-searching">Add a suburb for an exact pin</div>');results.querySelectorAll('button').forEach((button,i)=>{button.onpointerdown=e=>e.preventDefault();button.onclick=()=>choose(items[i]);});}catch{if(n===request)close();}};
+ input.oninput=()=>{picked=null;latest=[];clearTimeout(timer);const n=++request;close();if(input.value.trim().length<5||!navigator.onLine)return;timer=setTimeout(()=>search(n),400);};
+ input.onkeydown=e=>{const options=[...results.querySelectorAll('button')];if(e.key==='Escape'){clearTimeout(timer);request++;close();return;}if(['ArrowDown','ArrowUp'].includes(e.key)&&options.length){e.preventDefault();active=(active+(e.key==='ArrowDown'?1:-1)+options.length)%options.length;options.forEach((o,i)=>o.setAttribute('aria-selected',i===active));input.setAttribute('aria-activedescendant',options[active].id);}if(e.key==='Enter'&&active>=0&&options[active]){e.preventDefault();choose(latest[active]);}};
+ input.onblur=()=>{clearTimeout(timer);request++;setTimeout(close,160);};
+ return {async resolve(){clearTimeout(timer);request++;const value=input.value.trim();if(!value)return {address:'',lat:'',lng:'',addressPending:false,addressVerified:false};if(picked)return {...picked,addressPending:false};const match=value===lastQuery?strongAddress(value,latest):null;if(match)return {...match,addressPending:false};return {address:value,lat:'',lng:'',addressPending:true,addressVerified:false};}};
 }
 async function resolveAddresses(){
  if(!navigator.onLine||resolveAddresses.running)return;resolveAddresses.running=true;
@@ -141,18 +150,21 @@ function jobsPage(){
 }
 function crewPage(){const crew=live(box.state,'contractors').sort((a,b)=>a.name.localeCompare(b.name));return header('Contractors','', 'new-contractor','+ Person')+(crew.length?crew.map(c=>'<article class="card"><div class="row between"><div><h3>'+esc(c.name)+'</h3><span class="muted">'+esc(c.trade||'')+'</span></div><button class="ghost" data-action="edit-contractor" data-id="'+c.id+'">Edit</button></div><div class="actions">'+(c.phone?'<a class="button secondary" href="tel:'+esc(c.phone.replace(/[^\d+]/g,''))+'">Call</a>':'')+(c.email?'<a class="button ghost" href="mailto:'+esc(c.email)+'">Email</a>':'')+'</div></article>').join(''):empty('No contractors yet','new-contractor','+ Person'));}
 
+function expenseRows(items){return items.map(e=>'<article class="expense-item"><div><b>'+esc(e.title)+'</b><small>'+esc(e.category)+' · '+esc(e.date)+'</small></div><div class="expense-amount"><b>'+money(e.amount)+'</b>'+(e.automatic?'<small>Automatic</small>':'<button class="ghost" data-action="edit-expense" data-id="'+e.id+'">Edit</button>')+'</div></article>').join('');}
+function expenseSummary(costs){return '<div class="cost-summary"><div><span>Quote</span><button class="text-button" data-action="edit-quote">'+(costs.quote===null?'Add quote':money(costs.quote))+'</button></div><div><span>Expenses</span><b>'+money(costs.total)+'</b></div><div class="surplus '+(costs.surplus<0?'negative':'')+'"><span>Surplus</span><b>'+(costs.surplus===null?'—':money(costs.surplus))+'</b></div></div>';}
+function expenseBreakdown(){const costs=jobCosts(box.state,jobId);dialog('Expense breakdown',expenseSummary(costs)+'<div class="expense-list">'+expenseRows(costs.items)+'</div><div class="actions"><button data-action="new-expense">+ Expense</button></div>');}
+function quoteForm(){const j=box.state.jobs[jobId];dialog('Quote price','<form>'+field('Total quote · $','quotePrice',j.quotePrice,'number','min="0" step="0.01" placeholder="Not quoted yet"')+formEnd('Save quote'));onForm(data=>save('jobs',{...box.state.jobs[j.id],quotePrice:data.get('quotePrice')}));}
 function jobPage(){
  const j=box.state.jobs[jobId];if(!j)return empty('Job not found');
- const events=live(box.state,'events').filter(e=>e.jobId===j.id).sort((a,b)=>a.start.localeCompare(b.start)),costs=jobCosts(box.state,j.id),expenses=costs.items,files=live(box.state,'files').filter(f=>f.jobId===j.id);
- const tabs=['details','bookings','photos','expenses'];
+ const events=live(box.state,'events').filter(e=>e.jobId===j.id).sort((a,b)=>a.start.localeCompare(b.start)),costs=jobCosts(box.state,j.id),files=live(box.state,'files').filter(f=>f.jobId===j.id),photos=files.filter(f=>f.category==='photo'),invoices=files.filter(f=>f.category==='invoice');
  let content='';
- if(jobTab==='details')content='<div class="job-metrics"><div><small>Area</small><b>'+esc(j.area||'—')+' <small>m²</small></b></div><div><small>Concrete estimate</small><b>'+esc(j.volume||estimateVolume(j.area||0,j.depth||0,j.waste??10))+' <small>m³</small></b></div><div><small>Expenses</small><b>'+money(costs.total)+'</b></div></div><div class="card concrete-card"><div class="row between"><div><p class="eyebrow">CONCRETE DELIVERY</p><h3>'+(j.concreteBooked?esc(j.supplier||'Concrete booked'):'Ready to book?')+'</h3>'+(j.concreteBooked?'<p class="muted">'+esc(j.bookedTime?.replace('T',' ')||'Time to be arranged')+' · '+esc(j.bookedVolume||0)+' m³ · '+money(j.concretePrice)+'</p>':'')+'</div>'+truckBadge(j)+'</div><button class="'+(j.concreteBooked?'secondary':'')+'" data-action="book-concrete">'+(j.concreteBooked?'Edit concrete booking':'Book concrete')+'</button></div><div class="card"><dl class="detail">'+[['Status',statusLabel(j)],['Customer',j.customer],['Phone',j.phone],['Address',j.address],['Thickness',j.depth?j.depth+' mm':''],['Notes',j.notes]].filter(x=>x[1]!==undefined&&x[1]!=='').map(([k,v])=>'<dt>'+k+'</dt><dd>'+esc(v)+'</dd>').join('')+'</dl><div class="actions">'+(j.address?'<a class="button secondary" target="_blank" rel="noopener" href="https://maps.apple.com/?q='+encodeURIComponent(j.address)+'">Directions</a><button class="ghost" data-action="job-on-map">View on map</button>':'')+'</div></div>';
- if(jobTab==='bookings')content='<button data-action="new-event" style="margin-bottom:16px">+ Day</button>'+events.map(eventCard).join('')+(events.length?'':'<p class="muted">No days planned.</p>');
- if(jobTab==='photos')content='<div class="toolbar"><button data-action="add-file" data-category="photo">+ Photos</button><button class="secondary" data-action="add-file" data-category="invoice">+ Invoice / receipt</button><button class="ghost" data-action="cache-files">Download for offline</button></div><p class="photo-backup-status muted">'+(files.some(f=>box.uploads[f.id]||box.pending['files:'+f.id])?'Photos waiting to back up'+(!navigator.onLine?' · offline':''):box.github?'Photos synced to private backup':'Connect backup to protect these photos')+'</p>'+photosGrid(files);
- if(jobTab==='expenses')content='<div class="card row between"><div><small>Total expenses</small><div class="stat">'+money(costs.total)+'</div></div><button data-action="new-expense">+ Expense</button></div>'+expenses.map(e=>'<article class="card row between"><div><h3>'+esc(e.title)+'</h3><small>'+esc(e.category)+' · '+esc(e.date)+'</small></div><div><b>'+money(e.amount)+'</b>'+(e.automatic?'<small class="automatic-cost">Included automatically</small>':'<button class="ghost" data-action="edit-expense" data-id="'+e.id+'" style="margin-left:10px">Edit</button>')+'</div></article>').join('');
- return '<button class="ghost" data-view="jobs" style="margin-bottom:15px">‹ Jobs</button>'+'<div class="job-title">'+header(esc(j.title),esc(j.address||''),'edit-job-current','Edit')+truckBadge(j)+'</div>'+'<div class="subnav">'+tabs.map(t=>'<button class="'+(jobTab===t?'active':'')+'" data-tab="'+t+'">'+({details:'Details',bookings:'Days',photos:'Photos & invoices',expenses:'Expenses'}[t])+'</button>').join('')+'</div>'+content;
+ if(jobTab==='details')content='<div class="job-money"><button data-action="edit-quote"><small>Quote</small><b>'+(costs.quote===null?'Add quote':money(costs.quote))+'</b></button><button data-action="expense-breakdown"><small>Expenses</small><b>'+money(costs.total)+'</b></button><button data-action="expense-breakdown" class="'+(costs.surplus<0?'negative':'')+'"><small>Surplus</small><b>'+(costs.surplus===null?'—':money(costs.surplus))+'</b></button></div><div class="job-quick-actions"><button class="secondary" data-action="book-job-days">+ Days</button><button class="secondary" data-action="new-expense">+ Expense</button><button class="secondary" data-action="add-file" data-category="photo">+ Photo</button><button class="secondary" data-action="add-file" data-category="invoice">+ Invoice</button></div><div class="card compact-concrete row between"><div><small>Concrete'+(j.concreteBooked?' · booked':'')+'</small><b>'+esc(j.concreteBooked?j.supplier||'Delivery booked':'Not booked')+'</b>'+(j.concreteBooked?'<small>'+esc(j.bookedTime?.replace('T',' ')||'Time TBC')+' · '+esc(j.bookedVolume||0)+' m³</small>':'')+'</div><button class="'+(j.concreteBooked?'secondary':'')+'" data-action="book-concrete">'+(j.concreteBooked?'Edit booking':'Book concrete')+'</button></div><div class="card job-overview"><div class="row between"><span>'+esc(statusLabel(j))+'</span><small>'+esc(j.area||0)+' m² · '+esc(j.volume||estimateVolume(j.area||0,j.depth||0,j.waste??10))+' m³ est.</small></div>'+(j.customer?'<p class="customer-line">'+esc(j.customer)+(j.phone?' · <a href="tel:'+esc(j.phone.replace(/[^\d+]/g,''))+'">'+esc(j.phone)+'</a>':'')+'</p>':'')+(j.notes?'<p class="job-note">'+esc(j.notes)+'</p>':'')+'<div class="job-links">'+(j.address?'<a class="button ghost" target="_blank" rel="noopener" href="https://maps.apple.com/?q='+encodeURIComponent(j.address)+'">Directions</a><button class="ghost" data-action="job-on-map">Map</button>':'')+'<button class="ghost" data-tab="bookings">'+events.length+' '+(events.length===1?'day':'days')+'</button><button class="ghost" data-tab="photos">'+photos.length+' '+(photos.length===1?'photo':'photos')+'</button><button class="ghost" data-tab="invoices">'+invoices.length+' '+(invoices.length===1?'invoice':'invoices')+'</button></div></div>';
+ if(jobTab==='bookings')content='<div class="toolbar"><button data-action="new-event">+ Days</button></div>'+events.map(eventCard).join('')+(events.length?'':'<p class="muted">No days planned.</p>');
+ if(['photos','invoices'].includes(jobTab)){const category=jobTab==='photos'?'photo':'invoice',folder=category==='photo'?photos:invoices;content='<div class="toolbar"><button data-action="add-file" data-category="'+category+'">'+(category==='photo'?'+ Photos':'+ Invoice / receipt')+'</button>'+(category==='invoice'?'<button class="secondary" data-action="scan-invoice">Scan invoice</button>':'')+'<button class="ghost" data-action="cache-files" data-category="'+category+'">Download for offline</button></div><p class="photo-backup-status muted">'+(folder.some(f=>box.uploads[f.id]||box.pending['files:'+f.id])?'Files waiting to back up'+(!navigator.onLine?' · offline':''):box.github?'Files synced to private backup':'Connect backup to protect these files')+'</p>'+photosGrid(folder);}
+ if(jobTab==='expenses')content='<div class="card">'+expenseSummary(costs)+'<button data-action="new-expense">+ Expense</button></div><div class="card">'+expenseRows(costs.items)+'</div>';
+ return '<div class="job-back"><button class="ghost" data-view="jobs">‹ Jobs</button></div><div class="job-title">'+header(esc(j.title),esc(j.address||''),'edit-job-current','Edit')+truckBadge(j)+'</div><div class="subnav">'+[['details','Overview'],['bookings','Days'],['photos','Photos'],['invoices','Invoices'],['expenses','Expenses']].map(([tab,label])=>'<button class="'+(jobTab===tab?'active':'')+'" data-tab="'+tab+'">'+label+'</button>').join('')+'</div>'+content;
 }
-function visibleFiles(){return live(box.state,'files').filter(f=>view==='job'?f.jobId===jobId:!galleryFilter||f.jobId===galleryFilter);}
+function visibleFiles(){return live(box.state,'files').filter(f=>view==='job'?f.jobId===jobId&&(jobTab==='invoices'?f.category==='invoice':f.category==='photo'):f.category===galleryCategory&&(!galleryFilter||f.jobId===galleryFilter));}
 function photoTitle(f){return box.state.jobs[f.jobId]?.title||'Unassigned job';}
 function photosGrid(files){
  const photos=files.filter(f=>f.category==='photo'),selecting=photoSelection!==null;
@@ -179,7 +191,7 @@ async function photoZIP(entries){
  return new Blob([...parts,...central,end],{type:'application/zip'});
 }
 
-function galleryPage(){return header('Photos & files','')+'<div class="toolbar"><select id="gallery-filter" aria-label="Select job"><option value="">All jobs</option>'+live(box.state,'jobs').map(j=>'<option value="'+j.id+'" '+(galleryFilter===j.id?'selected':'')+'>'+esc(j.title)+'</option>').join('')+'</select></div>'+photosGrid(visibleFiles());}
+function galleryPage(){return header(galleryCategory==='invoice'?'Invoices':'Photos','')+'<div class="folder-tabs"><button class="'+(galleryCategory==='photo'?'active':'')+'" data-action="gallery-folder" data-category="photo">Photos</button><button class="'+(galleryCategory==='invoice'?'active':'')+'" data-action="gallery-folder" data-category="invoice">Invoices</button></div>'+'<div class="toolbar"><select id="gallery-filter" aria-label="Select job"><option value="">All jobs</option>'+live(box.state,'jobs').map(j=>'<option value="'+j.id+'" '+(galleryFilter===j.id?'selected':'')+'>'+esc(j.title)+'</option>').join('')+'</select></div>'+photosGrid(visibleFiles());}
 async function exportPhotos(ids){fileOperations++;try{return await performPhotoExport(ids);}finally{fileOperations--;}}
 async function performPhotoExport(ids){
  const files=visibleFiles().filter(f=>f.category==='photo'&&ids.includes(f.id));if(!files.length)return;
@@ -220,7 +232,7 @@ function morePage(){
 function jobForm(id){
  const j=box.state.jobs[id]||{id:uid(),title:'',status:'planned',waste:10};
  const metric=(label,name,value,extra='')=>'<div>'+field(label,name,value,'number','min="0" step="0.01" '+extra)+'</div>';
- dialog(id?'Edit job':'New job','<form class="job-form">'+field('Job name','title',j.title,'text','required maxlength="180"')+field('Address','address',j.address,'text','autocomplete="off" placeholder="Street address and suburb"')+'<div id="address-results"></div>'+selectField('Status','status',j.status==='booked'?'planned':j.status,[['planned','Planned'],['preparing','In progress'],['complete','Complete'],['cancelled','Cancelled']])+'<div class="grid2 form-grid"><div>'+field('Customer','customer',j.customer)+'</div><div>'+field('Phone','phone',j.phone,'tel')+'</div></div><details open><summary>Measurements</summary><div class="grid2 form-grid">'+metric('Area · m²','area',j.area)+metric('Thickness · mm','depth',j.depth)+'</div><p id="estimate" class="estimate-strip"></p><details><summary>Adjust estimate</summary><div class="grid2 form-grid">'+metric('Allowance · %','waste',j.waste??10)+metric('Volume override · m³','volume',j.volume)+'</div></details></details>'+area('Notes','notes',j.notes)+formEnd('Save job')+(id?'<details class="job-danger-actions"><summary>Manage job</summary><div class="actions">'+(j.status!=='cancelled'?'<button class="ghost" data-action="cancel-job" data-id="'+j.id+'">Cancel job</button>':'')+'<button class="danger" data-action="delete-job" data-id="'+j.id+'">Delete job</button></div></details>':''));
+ dialog(id?'Edit job':'New job','<form class="job-form">'+field('Job name','title',j.title,'text','required maxlength="180"')+field('Address','address',j.address,'text','autocomplete="off" placeholder="Street address and suburb"')+'<div id="address-results"></div>'+selectField('Status','status',j.status==='booked'?'planned':j.status,[['planned','Planned'],['preparing','In progress'],['complete','Complete'],['cancelled','Cancelled']])+'<div class="grid2 form-grid"><div>'+field('Customer','customer',j.customer)+'</div><div>'+field('Phone','phone',j.phone,'tel')+'</div></div><details open><summary>Measurements</summary><div class="grid2 form-grid">'+metric('Area · m²','area',j.area)+metric('Thickness · mm','depth',j.depth)+'</div><p id="estimate" class="estimate-strip"></p><details><summary>Adjust estimate</summary><div class="grid2 form-grid">'+metric('Allowance · %','waste',j.waste??10)+metric('Volume override · m³','volume',j.volume)+'</div></details></details>'+field('Quote price · $','quotePrice',j.quotePrice,'number','min="0" step="0.01"')+area('Notes','notes',j.notes)+formEnd('Save job')+(id?'<details class="job-danger-actions"><summary>Manage job</summary><div class="actions">'+(j.status!=='cancelled'?'<button class="ghost" data-action="cancel-job" data-id="'+j.id+'">Cancel job</button>':'')+'<button class="danger" data-action="delete-job" data-id="'+j.id+'">Delete job</button></div></details>':''));
  const address=attachAddress(modal.querySelector('[name=address]'),j);
  const update=()=>{$('#estimate').textContent='Estimate: '+estimateVolume(modal.querySelector('[name=area]').value,modal.querySelector('[name=depth]').value,modal.querySelector('[name=waste]').value)+' m³';};modal.querySelector('form').addEventListener('input',update);update();
  onForm(async data=>{const next={...j,...Object.fromEntries(data),...await address.resolve()};if(next.status==='cancelled'&&j.status!=='cancelled'){if(!await removeJob(next,false))throw Error('Job cancellation was not applied.');}else await save('jobs',next);jobId=j.id;jobTab='details';view='job';render();});
@@ -249,9 +261,14 @@ function eventForm(id){
  onForm(data=>save('events',{...e,...Object.fromEntries(data),contractorIds:data.getAll('contractorIds')}));
 }
 function expenseForm(id){
- const e=box.state.expenses[id]||{id:uid(),jobId,date:today(),category:'Labour',title:''};
- dialog(id?'Edit expense':'Add expense','<form>'+field('Description','title',e.title,'text','required')+selectField('Category','category',e.category,['Labour','Concrete','Materials','Equipment','Other'].map(x=>[x,x]))+field('Amount ($)','amount',e.amount,'number','required min="0" step="0.01"')+field('Date','date',e.date,'date','required')+area('Notes','notes',e.notes)+formEnd('Save')+(id?'<button class="danger" data-action="delete-expense" data-id="'+id+'">Delete expense</button>':''));
- onForm(data=>save('expenses',{...e,...Object.fromEntries(data)}));
+ const e=box.state.expenses[id]||{id:uid(),jobId,date:today(),category:'Labour',title:''},targetJob=e.jobId;let drafts=[];
+ const linked=()=>live(box.state,'files').filter(f=>f.expenseId===e.id);
+ dialog(id?'Edit expense':'Add expense','<form>'+field('Description','title',e.title,'text','required')+selectField('Category','category',e.category,['Labour','Concrete','Materials','Equipment','Other'].map(x=>[x,x]))+'<div class="grid2 form-grid"><div>'+field('Amount · $','amount',e.amount,'number','required min="0" step="0.01"')+'</div><div>'+field('Date','date',e.date,'date','required')+'</div></div><div class="invoice-attach"><label>Invoice / receipt</label><div class="actions"><button type="button" class="secondary" id="scan-expense-invoice">Scan invoice</button><button type="button" class="ghost" id="attach-expense-invoice">Attach file</button></div><div id="expense-invoices"></div></div>'+area('Notes','notes',e.notes)+formEnd('Save')+(id?'<button class="danger" data-action="delete-expense" data-id="'+id+'">Delete expense</button>':''));
+ const form=modal.querySelector('form'),list=modal.querySelector('#expense-invoices');
+ const show=()=>{list.innerHTML=linked().map(f=>'<button type="button" class="text-button" data-action="view-file" data-id="'+f.id+'">'+esc(f.name)+'</button>').join('')+drafts.map((f,i)=>'<div class="invoice-draft"><span>'+esc(f.name)+'</span><button type="button" class="ghost" data-remove-draft="'+i+'" aria-label="Remove '+esc(f.name)+'">×</button></div>').join('');list.querySelectorAll('[data-remove-draft]').forEach(button=>button.onclick=()=>{drafts.splice(Number(button.dataset.removeDraft),1);show();});};show();
+ const pick=scan=>{const input=document.createElement('input');input.type='file';input.accept=scan?'image/*':'image/*,application/pdf';if(scan)input.setAttribute('capture','environment');else input.multiple=true;input.hidden=true;form.append(input);input.onchange=()=>{drafts.push(...input.files);show();input.remove();};input.addEventListener('cancel',()=>input.remove());input.click();};
+ modal.querySelector('#scan-expense-invoice').onclick=()=>pick(true);modal.querySelector('#attach-expense-invoice').onclick=()=>pick(false);
+ onForm(async data=>{const record={...e,...Object.fromEntries(data),updatedAt:new Date().toISOString(),version:e.version||0},attachments=[];validate('expenses',record);for(const file of drafts)attachments.push(await prepareAttachment(file,'invoice',targetJob,e.id));await updateBox(b=>{const old=b.state.expenses[e.id];b.state.expenses[e.id]=record;b.pending=queueChange(b.pending,'expenses',record,old);for(const f of attachments)queueFile(b,f);});render();void sync();});
 }
 
 function sync(){if(syncTask)return syncTask;if(!navigator.onLine)return Promise.resolve();syncTask=runSync().finally(()=>{syncTask=null;});return syncTask;}
@@ -262,7 +279,7 @@ async function runSync(){
    await api('me');
    for(const id of Object.keys(box.uploads)){
     const blob=await read('blobs',id);if(!blob)throw Error('A queued file is missing. Restore it from a backup.');
-    await backup().putFile(id,blob);await updateBox(b=>{delete b.uploads[id];});
+    const f=box.state.files[id],path=(f?.category==='invoice'?'invoices/':'photos/')+id;await backup().putFile(id,blob,f?.category);await updateBox(b=>{if(b.state.files[id]&&!b.state.files[id].storagePath){const old=b.state.files[id],record={...old,storagePath:path};b.state.files[id]=record;b.pending=queueChange(b.pending,'files',record,old);}delete b.uploads[id];});
    }
    const snapshot=structuredClone(box.pending),changes=Object.values(snapshot).slice(0,150);
    const result=changes.length?await backup().sync(changes):{...await backup().readState(),accepted:[],conflicts:[]};
@@ -306,7 +323,7 @@ function loginForm(){
 }
 async function fileBlob(id){
  let blob=await read('blobs',id);
- if(!blob&&navigator.onLine&&box.github){blob=await backup().getFile(id,box.state.files[id]?.type);await write('blobs',id,blob);}
+ if(!blob&&navigator.onLine&&box.github){blob=await backup().getFile(id,box.state.files[id]?.type,box.state.files[id]?.storagePath);await write('blobs',id,blob);}
  if(!blob)throw Error('This file has not been saved on this phone.');
  return blob;
 }
@@ -317,24 +334,19 @@ async function loadThumbnails(){
   catch{if(img.isConnected){img.alt='Not saved on this phone';img.style.objectFit='contain';}}
  }
 }
-async function chooseFiles(category){
- const input=document.createElement('input');input.type='file';input.accept=category==='photo'?'image/*':'image/*,application/pdf';input.multiple=true;input.hidden=true;document.body.append(input);input.addEventListener('cancel',()=>input.remove());
- input.onchange=async()=>{
-  try{
-   for(const original of input.files){
-    let blob=original;
-    if(original.size>1048576&&original.type.startsWith('image/')&&!original.type.includes('heic')){
-     try{const img=await Promise.race([createImageBitmap(original),new Promise((_,reject)=>setTimeout(()=>reject(Error('Photo conversion timed out')),5000))]),scale=Math.min(1,2000/Math.max(img.width,img.height)),canvas=document.createElement('canvas');canvas.width=Math.round(img.width*scale);canvas.height=Math.round(img.height*scale);canvas.getContext('2d').drawImage(img,0,0,canvas.width,canvas.height);const compressed=await Promise.race([new Promise(resolve=>canvas.toBlob(resolve,'image/jpeg',.86)),new Promise(resolve=>setTimeout(()=>resolve(null),5000))]);img.close();if(compressed&&compressed.size<original.size)blob=compressed;}catch{}
-    }
-    if(blob.size>8388608)throw Error(original.name+': maximum 8 MB per file.');
-    const type=blob.type||original.type;if(!['image/jpeg','image/png','image/webp','image/heic','application/pdf'].includes(type))throw Error('Use JPEG, PNG, WebP, HEIC or PDF.');
-    const id=uid();await write('blobs',id,new Blob([await blob.arrayBuffer()],{type}));
-    const record={id,jobId,name:original.name,type,category,size:blob.size,createdAt:new Date().toISOString(),updatedAt:new Date().toISOString(),version:0};
-    await updateBox(b=>{b.state.files[id]=record;b.pending=queueChange(b.pending,'files',record,null);b.uploads[id]=true;});
-   }
-   render();toast('Saved on this phone.');void sync();
-  }catch(error){toast(error.message);}finally{input.remove();}
- };input.click();
+async function prepareAttachment(original,category,targetJob,expenseId){
+ let blob=original;
+ if(original.size>1048576&&original.type.startsWith('image/')&&!original.type.includes('heic')){
+  try{const img=await Promise.race([createImageBitmap(original),new Promise((_,reject)=>setTimeout(()=>reject(Error('Photo conversion timed out')),5000))]),scale=Math.min(1,2000/Math.max(img.width,img.height)),canvas=document.createElement('canvas');canvas.width=Math.round(img.width*scale);canvas.height=Math.round(img.height*scale);canvas.getContext('2d').drawImage(img,0,0,canvas.width,canvas.height);const compressed=await Promise.race([new Promise(resolve=>canvas.toBlob(resolve,'image/jpeg',.9)),new Promise(resolve=>setTimeout(()=>resolve(null),5000))]);img.close();if(compressed&&compressed.size<original.size)blob=compressed;}catch{}
+ }
+ if(blob.size>8388608)throw Error(original.name+': maximum 8 MB per file.');
+ const type=blob.type||original.type;if(!['image/jpeg','image/png','image/webp','image/heic','image/heif','application/pdf'].includes(type))throw Error('Use JPEG, PNG, WebP, HEIC or PDF.');
+ const id=uid();await write('blobs',id,new Blob([await blob.arrayBuffer()],{type}));return {id,jobId:targetJob,name:original.name,type,category,expenseId:expenseId||null,storagePath:(category==='invoice'?'invoices/':'photos/')+id,size:blob.size,createdAt:new Date().toISOString(),updatedAt:new Date().toISOString(),version:0};
+}
+function queueFile(b,record){b.state.files[record.id]=record;b.pending=queueChange(b.pending,'files',record,null);b.uploads[record.id]=true;}
+async function chooseFiles(category,scan=false){
+ const targetJob=jobId,input=document.createElement('input');input.type='file';input.accept=scan?'image/*':category==='photo'?'image/*':'image/*,application/pdf';input.multiple=!scan;if(scan)input.setAttribute('capture','environment');input.hidden=true;document.body.append(input);input.addEventListener('cancel',()=>input.remove());
+ input.onchange=async()=>{fileOperations++;try{for(const original of input.files){const record=await prepareAttachment(original,category,targetJob);await updateBox(b=>queueFile(b,record));}render();toast('Saved on this phone.');void sync();}catch(error){toast(error.message);}finally{fileOperations--;input.remove();}};input.click();
 }
 async function requests(id){
  const e=box.state.events[id];if(!e)return;
@@ -434,6 +446,11 @@ async function action(name,el){
  const id=el.dataset.id;
  if(name==='close')return modal.close();
  if(name==='start-local'){await updateBox(b=>b.usingLocal=true);render();return;}
+ if(name==='gallery-folder'){galleryCategory=el.dataset.category;photoSelection=null;render();return;}
+ if(name==='book-job-days'){planningJobId=jobId;selectedDays.clear();view='calendar';render();return;}
+ if(name==='expense-breakdown')return expenseBreakdown();
+ if(name==='edit-quote')return quoteForm();
+ if(name==='scan-invoice')return chooseFiles('invoice',true);
  if(name==='book-concrete')return concreteForm();
  if(name==='remove-concrete'){if(confirm('Remove this concrete booking and its cost?')){await save('jobs',{...box.state.jobs[jobId],concreteBooked:false});modal.close();}return;}
  if(name==='job-on-map'){mapFocus=jobId;view='map';render();return;}
@@ -482,7 +499,7 @@ async function action(name,el){
  if(name==='view-file'){const blob=await fileBlob(id),url=URL.createObjectURL(blob),file=box.state.files[id];if(file.type.startsWith('image/'))dialog(file.name,'<img src="'+url+'" alt="'+esc(file.name)+'" style="max-width:100%;max-height:65vh"><div class="actions"><a class="button secondary" download="'+esc(file.name)+'" href="'+url+'">Save file</a><button class="danger" data-action="delete-file" data-id="'+id+'">Remove</button></div>');else download(file.name,blob,file.type);return;}
  if(name==='delete-file'){if(confirm('Remove this file from the job?')){await save('files',{...box.state.files[id],deleted:true});modal.close();}return;}
  if(name==='cache-files'){
-  const files=live(box.state,'files').filter(f=>f.jobId===jobId);for(const f of files)await fileBlob(f.id);toast(files.length+' files saved offline.');return;
+  const files=live(box.state,'files').filter(f=>f.jobId===jobId&&(!el.dataset.category||f.category===el.dataset.category));for(const f of files)await fileBlob(f.id);toast(files.length+' files saved offline.');return;
  }
  if(name==='requests')return requests(id);
  if(name==='request-email'||name==='request-link')return requestWork(el.dataset.event,el.dataset.person,name==='request-email');
@@ -529,9 +546,11 @@ document.addEventListener('click',async e=>{
   await action(el.dataset.action,el);
  }catch(error){toast(error.message);}
 });
-document.addEventListener('touchstart',e=>{if(e.target.closest('.calendar')&&e.touches.length===1)swipeStart={x:e.touches[0].clientX,y:e.touches[0].clientY};else swipeStart=null;},{passive:true});
-document.addEventListener('touchend',e=>{if(!swipeStart)return;const dx=e.changedTouches[0].clientX-swipeStart.x,dy=e.changedTouches[0].clientY-swipeStart.y;swipeStart=null;if(Math.abs(dx)>55&&Math.abs(dx)>Math.abs(dy)*1.4){suppressDayClickUntil=Date.now()+500;changeMonth(dx<0?1:-1);}},{passive:true});
-document.addEventListener('touchcancel',()=>swipeStart=null,{passive:true});
+function resetSwipe(){const grid=$('.calendar .days');if(grid){grid.style.transition='transform 160ms ease-out';grid.style.transform='';setTimeout(()=>{if(grid.isConnected)grid.style.transition='';},180);}swipeStart=null;swipeOffset=0;if(pendingRender){pendingRender=false;render();}}
+document.addEventListener('touchstart',e=>{if(e.target.closest('.calendar')&&e.touches.length===1&&!monthAnimating){swipeStart={x:e.touches[0].clientX,y:e.touches[0].clientY};swipeOffset=0;}else swipeStart=null;},{passive:true});
+document.addEventListener('touchmove',e=>{if(!swipeStart||e.touches.length!==1)return;const dx=e.touches[0].clientX-swipeStart.x,dy=e.touches[0].clientY-swipeStart.y;if(Math.abs(dy)>18&&Math.abs(dy)>Math.abs(dx)){resetSwipe();return;}if(Math.abs(dx)>10&&Math.abs(dx)>Math.abs(dy)*1.2){if(e.cancelable)e.preventDefault();swipeOffset=Math.max(-innerWidth*.8,Math.min(innerWidth*.8,dx));const grid=$('.calendar .days');if(grid){grid.style.transition='none';grid.style.transform='translateX('+swipeOffset+'px)';}}},{passive:false});
+document.addEventListener('touchend',e=>{if(!swipeStart)return;const dx=e.changedTouches[0].clientX-swipeStart.x,dy=e.changedTouches[0].clientY-swipeStart.y;swipeStart=null;if(Math.abs(dx)>45&&Math.abs(dx)>Math.abs(dy)*1.4){suppressDayClickUntil=Date.now()+500;changeMonth(dx<0?1:-1);}else resetSwipe();},{passive:true});
+document.addEventListener('touchcancel',resetSwipe,{passive:true});
 document.addEventListener('change',e=>{
  if(e.target.id==='job-filter'){statusFilter=e.target.value;render();}
  if(e.target.id==='gallery-filter'){photoSelection=null;galleryFilter=e.target.value;render();}

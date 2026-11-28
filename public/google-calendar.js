@@ -1,4 +1,4 @@
-import {localUTC,invitationStatus} from './domain.js';
+import {localUTC,invitationStatus,isSelfConfirmation} from './domain.js';
 export function googleEventURL(event,job,people){
  const stamp=v=>localUTC(v).replace(/[-:]/g,'').replace(/\.\d{3}Z$/,'Z');
  const guests=[...new Set((event.contractorIds||[]).map(id=>people[id]).filter(p=>p&&!p.deleted&&p.email).map(p=>p.email))];
@@ -68,7 +68,7 @@ export class GoogleCalendar{
   const previous=Object.values(state.invitations||{}).filter(i=>i.eventId===event.id&&i.contractorId===person.id).sort((a,b)=>(b.createdAt||'').localeCompare(a.createdAt||''))[0];
   const remoteId=previous?.googleId||await eventID('request:'+event.id+':'+person.id);
   const result=await this.put(remoteId,requestPayload(event,job,person,data.id));
-  return {invitation:{id:previous?.id||data.id,eventId:event.id,contractorId:person.id,jobId:job.id,address:job.address||'',start:event.start,end:event.end,type:event.type,status:contractorResponse(result,person.email),createdAt:new Date().toISOString(),personEmail:person.email,jobTitle:job.title,googleId:result.id,delivery:'sent'},link:result.htmlLink||''};
+  return {invitation:{id:previous?.id||data.id,eventId:event.id,contractorId:person.id,jobId:job.id,address:job.address||'',start:event.start,end:event.end,type:event.type,status:contractorResponse(result,person.email),autoConfirmed:isSelfConfirmation(result,person.email),createdAt:new Date().toISOString(),personEmail:person.email,jobTitle:job.title,googleId:result.id,delivery:'sent'},link:result.htmlLink||''};
  }
  async synchronize(state){
   const changes=[];this.warning='';
@@ -90,7 +90,7 @@ export class GoogleCalendar{
    const address=job.address||'';
    const metadata={};if(inv.address!==address)metadata.location=address;if(inv.jobTitle&&inv.jobTitle!==job.title)metadata.summary=requestPayload(event,job,person,inv.id).summary;
    if(status!=='cancelled'&&Object.keys(metadata).length)await this.call('/'+inv.googleId+'?sendUpdates=none',{method:'PATCH',body:JSON.stringify(metadata)});
-   if(status!==inv.status||Object.keys(metadata).length)changes.push({kind:'invitations',record:{...inv,status,address,jobTitle:job.title}});
+   const autoConfirmed=isSelfConfirmation(remote,person.email);if(status!==inv.status||autoConfirmed!==!!inv.autoConfirmed||Object.keys(metadata).length)changes.push({kind:'invitations',record:{...inv,status,autoConfirmed,address,jobTitle:job.title}});
   }
   const known=new Map(Object.values(state.invitations||{}).map(i=>[i.eventId+':'+i.contractorId,i]));
   for(const event of Object.values(state.events||{})){

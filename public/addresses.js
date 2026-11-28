@@ -28,9 +28,9 @@ export class AddressSearch{
   Object.entries({houseNumber:q.house,roadName:parts.join(' '),roadType,suburb:locality.replace(/\b[a-z]/g,c=>c.toUpperCase()),projection:'EPSG:4326'}).forEach(([k,v])=>url.searchParams.set(k,v));
   const response=await this.fetcher(url,{signal:AbortSignal.timeout(4000)});return response.ok?nswLocationResults(query,await response.json()):[];
  }
- async search(query){
+ async search(query,isCurrent=()=>true){
   const key=normalize(query);if(this.cache.has(key))return this.cache.get(key);if(this.requests.has(key))return this.requests.get(key);if(!navigator.onLine)throw Error('Offline');
-  const run=this.chain.then(async()=>{await new Promise(resolve=>setTimeout(resolve,Math.max(0,1100-(Date.now()-this.last))));this.last=Date.now();
+  const run=this.chain.then(async()=>{if(!isCurrent())return [];await new Promise(resolve=>setTimeout(resolve,Math.max(0,1100-(Date.now()-this.last))));if(!isCurrent())return [];this.last=Date.now();
    const parsed=streetQuery(query);
    if(parsed?.locality){try{const found=await this.location(query,parsed.locality);if(found.length){this.cache.set(key,found);return found;}}catch{}}
    if(parsed){try{
@@ -39,6 +39,7 @@ export class AddressSearch{
     const response=await this.fetcher(url,{signal:AbortSignal.timeout(4500)});
     if(response.ok){const items=nswAddressResults(query,await response.json());if(items.length){this.cache.set(key,items);return items;}}
    }catch{}}
+   if(!isCurrent())return [];
    const url=new URL('https://photon.komoot.io/api/');Object.entries({q:normalize(query),countrycode:'AU',lat:'-33.72',lon:'150.8',limit:'5',lang:'en'}).forEach(([k,v])=>url.searchParams.set(k,v));
    const response=await this.fetcher(url,{signal:AbortSignal.timeout(6500)});if(!response.ok)throw Error('Address search unavailable');const data=await response.json();
    const items=(data.features||[]).filter(f=>f.geometry?.type==='Point').map(f=>{const p=f.properties,[lng,lat]=f.geometry.coordinates;return {address:[p.street?[p.housenumber,p.street].filter(Boolean).join(' '):p.name,p.city||p.district||p.locality,p.state,p.postcode].filter(Boolean).join(', '),lat,lng,house:normalize(p.housenumber),street:p.street,addressVerified:!!p.housenumber};}).filter(p=>p.address&&Number.isFinite(p.lat)&&Number.isFinite(p.lng));let safe=parsed?items.filter(p=>p.house===parsed.house&&p.street&&normalize(p.street)===parsed.street):items;

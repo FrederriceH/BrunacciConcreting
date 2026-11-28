@@ -26,3 +26,7 @@ test('self confirmation is persisted on invite and refresh without another invit
  const calendar=new GoogleCalendar(()=>'',async(url,options)=>{if(options.method==='POST'){posts++;remote={...JSON.parse(options.body),organizer:{self:true,email:'sam@example.com'},attendees:[]};return Response.json(remote);}return remote?Response.json(remote):Response.json({}, {status:404});});calendar.token='fixture';
  const {invitation}=await calendar.invite({id:'i',eventId:'e',contractorId:'c'},s);assert.equal(invitation.status,'confirmed');s.invitations.i={...invitation,status:'pending'};const changes=await calendar.synchronize(s);assert.equal(changes[0].record.status,'confirmed');assert.equal(posts,1);
 });
+
+test('quote surplus includes automatic crew, concrete and manual costs; unset quote is not a zero quote',()=>{
+ const s=emptyState();s.jobs.j={id:'j',title:'Job',quotePrice:'10000',concreteBooked:true,concretePrice:2000};s.contractors.c={id:'c',name:'Pat',rate:500};s.events.e={id:'e',jobId:'j',start:'2026-12-01T07:00',end:'2026-12-01T15:00',contractorIds:['c']};s.expenses.x={id:'x',jobId:'j',amount:250};assert.equal(jobCosts(s,'j').surplus,7250);s.jobs.j.quotePrice='2000';assert.equal(jobCosts(s,'j').surplus,-750);s.jobs.j.quotePrice='';assert.equal(jobCosts(s,'j').surplus,null);s.jobs.j.quotePrice=0;assert.equal(jobCosts(s,'j').surplus,-2750);assert.throws(()=>validate('jobs',{id:'j',title:'Job',quotePrice:-1}));
+});
