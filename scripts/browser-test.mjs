@@ -11,7 +11,7 @@ try{
  for(const [name,engine] of [['chromium',chromium],['webkit',webkit]]){
   const browser=await engine.launch(),context=await browser.newContext({viewport:{width:390,height:844},isMobile:true,hasTouch:true}),page=await context.newPage(),errors=[];
   page.on('pageerror',error=>errors.push(error.message));
-  page.on('console',message=>{if(message.text().startsWith('APP:'))console.log(name+' '+message.text());});
+  page.on('console',message=>{if(/^(APP:|FILE:)/.test(message.text()))console.log(name+' '+message.text());});
   page.setDefaultTimeout(15000);page.setDefaultNavigationTimeout(15000);
   try{
   await page.goto('http://127.0.0.1:4173');
@@ -39,8 +39,10 @@ try{
   await page.getByRole('button',{name:'Save',exact:true}).click();await page.locator('#modal').waitFor({state:'hidden'});
   assert.match(await page.locator('main').innerText(),/\$450.00/);
   await page.locator('[data-tab="photos"]').click();
+  await page.evaluate(()=>document.addEventListener('change',e=>{if(e.target.type==='file')console.log('FILE: change '+e.target.files.length);},true));
   const chooser=page.waitForEvent('filechooser');await page.locator('[data-action="add-file"][data-category="photo"]').click();
   await (await chooser).setFiles({name:'site.png',mimeType:'image/png',buffer:fixturePNG});
+  console.log(name+' file inputs:',await page.locator('input[type=file]').evaluateAll(xs=>xs.map(x=>({files:x.files?.length,connected:x.isConnected}))));
   await page.getByText('site.png',{exact:false}).first().waitFor();
   console.log(name+': saved booking, expense and photo; waiting for offline cache');
   await page.evaluate(async()=>{await Promise.race([navigator.serviceWorker.ready,new Promise((_,reject)=>setTimeout(()=>reject(Error('Service worker did not become ready')),10000))]);});

@@ -25,7 +25,7 @@ Create a Cloudflare account with Workers, D1 and R2 enabled. In this GitHub repo
 
 Enter secrets in GitHub, not in chat or source files. Review any Cloudflare billing requirements before enabling R2.
 
-Then go to Actions → **Publish cloud app** → **Run workflow**, enter the account email and optional verified email sender, and run it. It provisions the database and photo bucket, applies the schema, deploys the app and sets its secrets. It writes the public backend address into `public/config.json`, then republishes GitHub Pages. The Home Screen app keeps its GitHub Pages address. Work request pages and private calendar feeds use the backend's address. The cloud deployment is manual so it will not run before you configure credentials.
+The external deployment workflow is stored in `examples/cloud-deployment.yml` and is not active in the GitHub-only build. Only if you later choose external backend hosting, move it into `.github/workflows/cloud.yml`. Then go to Actions → **Publish cloud app** → **Run workflow**, enter the account email and optional verified email sender, and run it. It provisions the database and photo bucket, applies the schema, deploys the app and sets its secrets. It writes the public backend address into `public/config.json`, then republishes GitHub Pages. The Home Screen app keeps its GitHub Pages address. Work request pages and private calendar feeds use the backend's address. The cloud deployment is manual so it will not run before you configure credentials.
 
 ### Or deploy from a computer
 Use a Cloudflare account with Workers, D1 and R2. R2 availability or usage may require billing setup; review Cloudflare's current plans before enabling it.

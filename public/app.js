@@ -10,8 +10,8 @@ const icons={calendar:'<rect x="3" y="5" width="18" height="16" rx="2"/><path d=
 let publicAPI='';
 let db,box,view='calendar',jobId=null,jobTab='details',selected=today(),month=selected.slice(0,7),filter='',statusFilter='active',galleryFilter='',syncing=false,server={configured:false},syncError='',mapObject,photoURLs=new Map(),serverChecked=false;
 async function openDB(){return new Promise((resolve,reject)=>{const r=indexedDB.open('brunacci-v1',1);r.onupgradeneeded=()=>{r.result.createObjectStore('kv');r.result.createObjectStore('blobs');};r.onsuccess=()=>resolve(r.result);r.onerror=()=>reject(r.error);});}
-async function read(store,key){return new Promise((resolve,reject)=>{const r=db.transaction(store).objectStore(store).get(key);r.onsuccess=()=>resolve(r.result);r.onerror=()=>reject(r.error);});}
-async function write(store,key,value){return new Promise((resolve,reject)=>{const tx=db.transaction(store,'readwrite');tx.objectStore(store).put(value,key);tx.oncomplete=resolve;tx.onerror=()=>reject(tx.error);tx.onabort=()=>reject(tx.error||Error('Storage is full. Export a backup.'));});}
+async function read(store,key){return new Promise((resolve,reject)=>{const r=db.transaction(store).objectStore(store).get(key);r.onsuccess=()=>{const value=r.result;resolve(store==='blobs'&&value?.bytes?new Blob([value.bytes],{type:value.type}):value);};r.onerror=()=>reject(r.error);});}
+async function write(store,key,value){if(store==='blobs'&&value instanceof Blob)value={bytes:await value.arrayBuffer(),type:value.type};return new Promise((resolve,reject)=>{const tx=db.transaction(store,'readwrite');tx.objectStore(store).put(value,key);tx.oncomplete=resolve;tx.onerror=()=>reject(tx.error);tx.onabort=()=>reject(tx.error||Error('Storage is full. Export a backup.'));});}
 async function locked(fn){return navigator.locks?navigator.locks.request('brunacci-data',fn):fn();}
 async function updateBox(fn){return locked(async()=>{const fresh=await read('kv','box');if(fresh)box=fresh;await fn(box);await write('kv','box',box);});}
 async function save(kind,record){

@@ -21,7 +21,10 @@ Open in Safari → Share → Add to Home Screen. Open once with internet before 
 - Full JSON export/import of records and locally saved photo files.
 - Conflicting edits are shown for manual resolution.
 
-## Cloud setup
+## Shared features
+The current GitHub-only deployment saves work on each phone. Sign-in, shared backups, live contractor responses and calendar subscriptions need a running backend; GitHub Pages cannot execute it. Backend source is included for a later hosting decision. No external backend has been deployed.
+
+## Optional backend setup
 See [docs/SETUP.md](docs/SETUP.md). Cloud sign-in, sending email, sharing calendar feeds and multi-device sync are unavailable until this is completed. GitHub Pages cannot run the backend.
 
 ## Development
