@@ -33,9 +33,21 @@ if(!selected){
  const svg='<svg xmlns="http://www.w3.org/2000/svg" width="600" height="160"><rect width="600" height="160" fill="white"/><text x="20" y="80" font-family="sans-serif" font-size="56" font-weight="700" fill="#202b2a">BRUNACCI</text><text x="23" y="125" font-family="sans-serif" font-size="28" letter-spacing="8" fill="#202b2a">CONCRETING</text></svg>';
  await sharp(Buffer.from(svg)).png().toFile('dist/assets/logo.png');console.warn('Using text fallback pending original logo verification.');
 }
+// The wide company banner contains the BC monogram at its left. Keep the
+// full wordmark for the in-app header and isolate the mark for install icons.
+let mark;
+if(selected){
+ const {width,height}=await sharp(selected.buffer).metadata();
+ const cropWidth=Math.min(width,Math.round(height*1.12));
+ mark=await sharp(selected.buffer).extract({left:0,top:0,width:cropWidth,height}).flatten({background:'#fff'}).trim({background:'#ffffff',threshold:20}).png().toBuffer();
+ // Tiny diagnostic thumbnail of the public brand art for release verification.
+ console.log('Brand crop preview (PNG base64): '+(await sharp(mark).resize({width:100,height:100,fit:'inside'}).png().toBuffer()).toString('base64'));
+}else{
+ mark=Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" width="240" height="240"><rect width="240" height="240" fill="white"/><text x="120" y="168" font-family="sans-serif" font-size="150" font-weight="800" text-anchor="middle" fill="#202b2a">BC</text></svg>');
+}
 for(const size of [192,512]){
  const bg=await sharp({create:{width:size,height:size,channels:4,background:'#ffffff'}}).png().toBuffer();
- const logo=await sharp('dist/assets/logo.png').resize({width:Math.round(size*.85),height:Math.round(size*.65),fit:'inside'}).toBuffer();
+ const logo=await sharp(mark).resize({width:Math.round(size*.78),height:Math.round(size*.78),fit:'inside'}).png().toBuffer();
  await sharp(bg).composite([{input:logo,gravity:'centre'}]).png().toFile('dist/assets/icon-'+size+'.png');
 }
 for(const [path,url] of [

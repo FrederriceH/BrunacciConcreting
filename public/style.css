@@ -54,3 +54,11 @@ html,body{height:100%;overscroll-behavior:none}
 #app.app-shell .schedule-list:last-child{margin-bottom:12px}
 #app.app-shell .selection-bar{position:static}
 .calendar-queue{margin:8px 0;font-size:12px}
+
+/* Anchor the complete shell to the layout viewport instead of depending on
+   Safari's dynamic viewport-height calculation. Extend the opaque menu
+   background through the bottom safe area; only the workspace scrolls. */
+html:has(#app.app-shell),body:has(#app.app-shell){overflow:hidden;overscroll-behavior:none;background:#fffefa}
+#app.app-shell{position:fixed;inset:0;height:auto;min-height:0;width:100%;display:grid;grid-template-rows:auto minmax(0,1fr) auto}
+#app.app-shell>.workspace{height:auto;min-height:0;align-self:stretch}
+#app.app-shell>.nav{position:relative;align-self:stretch;margin:0;border-radius:0;bottom:auto;min-height:0;padding-bottom:calc(5px + env(safe-area-inset-bottom,0px));box-shadow:0 30px 0 30px #fffefa}
