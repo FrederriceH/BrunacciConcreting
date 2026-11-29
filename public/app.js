@@ -24,7 +24,7 @@ const addressSearch=new AddressSearch();
 let monthAnimating=false,pendingRender=false,swipeOffset=0;
 let planningJobId=null;
 let selectingDays=true,selectedDays=new Set(),swipeStart=null,suppressDayClickUntil=0,monthMotion=0,photoSelection=null;
-let db,box,view='calendar',jobId=null,jobTab='details',selected=today(),month=selected.slice(0,7),filter='',statusFilter='active',galleryFilter='',galleryCategory='photo',syncing=false,server={configured:false},syncError='',calendarError='',mapObject,photoURLs=new Map(),serverChecked=false;
+let db,box,view='calendar',jobId=null,jobTab='details',selected=today(),month=selected.slice(0,7),filter='',statusFilter='active',galleryFilter='',galleryCategory='photo',syncing=false,server={configured:false},syncError='',calendarError='',calendarPublishError='',mapObject,photoURLs=new Map(),serverChecked=false;
 async function openDB(){return new Promise((resolve,reject)=>{const r=indexedDB.open('brunacci-v1',1);r.onupgradeneeded=()=>{r.result.createObjectStore('kv');r.result.createObjectStore('blobs');};r.onsuccess=()=>resolve(r.result);r.onerror=()=>reject(r.error);});}
 async function read(store,key){return new Promise((resolve,reject)=>{const r=db.transaction(store).objectStore(store).get(key);r.onsuccess=()=>{const value=r.result;resolve(store==='blobs'&&value?.bytes?new Blob([value.bytes],{type:value.type}):value);};r.onerror=()=>reject(r.error);});}
 let storageWrites=0,fileOperations=0;
@@ -217,8 +217,8 @@ async function makeMap(){
  const bounds=[],markers=new Map();for(const [i,j] of mapJobs().entries()){
   const point=jobPoint(j);if(!point)continue;bounds.push(point);
   const popup=document.createElement('div'),title=document.createElement('strong'),address=document.createElement('p'),button=document.createElement('button');
-  title.textContent=j.title;address.textContent=j.address||'';button.textContent='Open job';button.onclick=()=>{jobId=j.id;view='job';jobTab='details';render();};popup.append(title,address,button);const gallery=document.createElement('div');gallery.className='pin-photos';for(const f of live(box.state,'files').filter(f=>f.jobId===j.id&&f.category==='photo')){const img=document.createElement('img');img.alt=f.name;gallery.append(img);fileBlob(f.id).then(blob=>{if(!photoURLs.has(f.id))photoURLs.set(f.id,URL.createObjectURL(blob));img.src=photoURLs.get(f.id);}).catch(()=>img.remove());}popup.append(gallery);
-  const marker=L.marker(point,{icon:L.divIcon({className:'job-pin',html:'<span></span>',iconSize:[34,42],iconAnchor:[17,42],popupAnchor:[0,-42]})}).addTo(map).bindPopup(popup);markers.set(j.id,marker);
+  title.textContent=j.title;address.textContent=j.address||'';button.textContent='Open job';button.onclick=()=>{jobId=j.id;view='job';jobTab='details';render();};popup.append(title,address,button);const gallery=document.createElement('div');gallery.className='pin-photos';for(const f of live(box.state,'files').filter(f=>f.jobId===j.id&&f.category==='photo')){const img=document.createElement('img');img.alt=f.name;gallery.append(img);img.dataset.photoId=f.id;img.loading='lazy';}popup.append(gallery);
+  const marker=L.marker(point,{icon:L.divIcon({className:'job-pin',html:'<span></span>',iconSize:[34,42],iconAnchor:[17,42],popupAnchor:[0,-42]})}).addTo(map).bindPopup(popup);markers.set(j.id,marker);marker.on('popupopen',()=>{for(const img of gallery.querySelectorAll('[data-photo-id]')){const id=img.dataset.photoId;delete img.dataset.photoId;fileBlob(id).then(blob=>{if(!photoURLs.has(id))photoURLs.set(id,URL.createObjectURL(blob));img.src=photoURLs.get(id);}).catch(()=>img.remove());}});
  }
  map.invalidateSize();if(previous)map.setView(previous.center,previous.zoom);else if(bounds.length)map.fitBounds(bounds,{padding:[40,40],maxZoom:15});
  if(mapFocus&&markers.has(mapFocus)){const marker=markers.get(mapFocus);map.setView(marker.getLatLng(),16);marker.openPopup();mapFocus=null;}
@@ -289,7 +289,7 @@ async function runSync(){
    const snapshot=structuredClone(box.pending),changes=Object.values(snapshot).slice(0,150);
    const result=changes.length?await backup().sync(changes):{...await backup().readState(),accepted:[],conflicts:[]};
    await updateBox(b=>{Object.assign(b,integrateSync(b.state,b.pending,snapshot,result));b.lastSync=new Date().toISOString();collectNotifications(b);});
-   if(!box.conflicts.length&&!Object.keys(box.pending).length){try{await publishCalendars();calendarError='';}catch(error){calendarError='Calendar publishing: '+error.message;}}
+   if(!box.conflicts.length&&!Object.keys(box.pending).length){try{await publishCalendars();calendarPublishError='';}catch(error){calendarPublishError='Calendar publishing: '+error.message;}}
   }
  }catch(error){syncError=error.status===401?'Reconnect backup to resume syncing.':error.message;}
  try{
@@ -386,7 +386,7 @@ function calendarSettings(){
  onForm(data=>save('settings',{...s,googleClientId:data.get('googleClientId')||s.googleClientId||'',displayName:data.get('displayName'),titleTemplate:data.get('titleTemplate'),shareLocation:data.has('shareLocation'),shareCrew:data.has('shareCrew'),shareNotes:data.has('shareNotes'),eventTypes:data.getAll('eventTypes'),jobIds:data.getAll('jobIds')}));
 }
 async function feeds(){
- dialog('Share work calendar','<div class="actions"><button data-action="create-feed">+ Calendar link</button><button class="secondary" data-action="calendar-key">Sharing access</button><button class="ghost" data-action="export-calendar">Download calendar</button></div>'+(calendarError?'<p class="field-error">'+esc(calendarError)+'</p>':'')+live(box.state,'feeds').filter(f=>f.shareToken).map(f=>'<div class="card"><h3>'+esc(f.name)+'</h3><p class="muted">'+(box.publishedFeeds?.[f.id]?'Ready · calendar apps refresh periodically':'Waiting to publish')+'</p><div class="actions"><button class="secondary" data-action="feed-link" data-id="'+f.id+'">Open link</button><button class="ghost" data-action="update-feed" data-id="'+f.id+'">Apply options</button><button class="danger" data-action="revoke-feed" data-id="'+f.id+'">Remove</button></div></div>').join(''));
+ dialog('Share work calendar','<div class="actions"><button data-action="create-feed">+ Calendar link</button><button class="secondary" data-action="calendar-key">Sharing access</button><button class="ghost" data-action="export-calendar">Download calendar</button></div>'+(calendarPublishError?'<p class="field-error">'+esc(calendarPublishError)+'</p>':'')+live(box.state,'feeds').filter(f=>f.shareToken).map(f=>'<div class="card"><h3>'+esc(f.name)+'</h3><p class="muted">'+(box.publishedFeeds?.[f.id]?'Ready · calendar apps refresh periodically':'Waiting to publish')+'</p><div class="actions"><button class="secondary" data-action="feed-link" data-id="'+f.id+'">Open link</button><button class="ghost" data-action="update-feed" data-id="'+f.id+'">Apply options</button><button class="danger" data-action="revoke-feed" data-id="'+f.id+'">Remove</button></div></div>').join(''));
 }
 function showFeed(id){
  const f=box.state.feeds[id],url=feedURL(f),webcal=url.replace(/^https?:/,'webcal:');
@@ -395,7 +395,7 @@ function showFeed(id){
 async function createFeed(){
  if(!box.github){loginForm();return;}
  dialog('Share work calendar','<form>'+field('Name','name','Sam - Work','text','required')+formEnd('Create link'));
- onForm(async data=>{const f={...getSettings(),id:uid(),name:data.get('name'),shareToken:uid().replaceAll('-','')+uid().replaceAll('-','')};await save('feeds',f);await sync();if(syncError||calendarError)throw Error(syncError||calendarError);toast('Calendar saved. Open its link after publishing finishes.');setTimeout(()=>showFeed(f.id),0);});
+ onForm(async data=>{const f={...getSettings(),id:uid(),name:data.get('name'),shareToken:uid().replaceAll('-','')+uid().replaceAll('-','')};await save('feeds',f);await sync();if(syncError||calendarPublishError)throw Error(syncError||calendarPublishError);toast('Calendar saved. Open its link after publishing finishes.');setTimeout(()=>showFeed(f.id),0);});
 }
 function conflicts(){
  dialog('Conflicting edits',box.conflicts.map(c=>{
@@ -478,7 +478,7 @@ async function action(name,el){
  if(name==='edit-event')return eventForm(id);
  if(name==='cancel-event'){if(confirm('Cancel this day?')){await save('events',{...box.state.events[id],deleted:true});modal.close();}return;}
  if(name==='archive-contractor'){if(confirm('Archive this contractor?')){await save('contractors',{...box.state.contractors[id],deleted:true});modal.close();}return;}
- if(name==='calendar-key'){dialog('Calendar sharing access','<form><p>Use a GitHub key with Contents read/write access to FrederriceH/BrunacciConcreting. The private backup key stays separate.</p>'+field('Sharing access key','token','','password','required autocomplete="off"')+formEnd('Save sharing access'));onForm(async data=>{await updateBox(b=>{b.calendarKey=data.get('token').trim();b.publishedFeeds={};});await sync();if(calendarError)throw Error(calendarError);});return;}
+ if(name==='calendar-key'){dialog('Calendar sharing access','<form><p>Use a GitHub key with Contents read/write access to FrederriceH/BrunacciConcreting. The private backup key stays separate.</p>'+field('Sharing access key','token','','password','required autocomplete="off"')+formEnd('Save sharing access'));onForm(async data=>{await updateBox(b=>{b.calendarKey=data.get('token').trim();b.publishedFeeds={};});await sync();if(calendarPublishError)throw Error(calendarPublishError);});return;}
  if(name==='bulk-days')return bulkDays();
  if(name==='new-expense')return expenseForm();
  if(name==='edit-expense')return expenseForm(id);
