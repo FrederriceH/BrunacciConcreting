@@ -1,0 +1,34 @@
+{
+  "name": "brunacci-calendar-service",
+  "private": true,
+  "type": "module",
+  "license": "MIT",
+  "scripts": {
+    "deploy": "wrangler d1 migrations apply DB --remote && wrangler deploy",
+    "dev": "wrangler dev",
+    "migrate": "wrangler d1 migrations apply DB --remote",
+    "check": "wrangler deploy --dry-run --outdir /tmp/brunacci-calendar-build"
+  },
+  "devDependencies": {
+    "wrangler": "4.169.0"
+  },
+  "cloudflare": {
+    "bindings": {
+      "ADMIN_KEY": {
+        "description": "Paste the random calendar access key generated in the Brunacci app. Keep this key private."
+      },
+      "RESEND_API_KEY": {
+        "description": "Email sending API key from Resend. Keep it private."
+      },
+      "OWNER_EMAIL": {
+        "description": "Sam\u2019s email, used to confirm his own assignments automatically."
+      },
+      "MAIL_FROM": {
+        "description": "A verified sender, for example Brunacci <work@your-verified-domain.com>."
+      },
+      "DB": {
+        "description": "Private database for calendar requests, replies and queued emails."
+      }
+    }
+  }
+}

@@ -117,4 +117,4 @@ export function jobPoint(job){
 }
 
 export function isSelfConfirmation(remote,email){return remote.status!=='cancelled'&&((remote.organizer?.self&&String(remote.organizer.email).toLowerCase()===String(email).toLowerCase())||!!remote.attendees?.some(a=>a.self&&String(a.email).toLowerCase()===String(email).toLowerCase()));}
-export function notifyResponse(invite,previous){return !invite.autoConfirmed&&previous!==invite.status&&['confirmed','declined'].includes(invite.status);}
+export function notifyResponse(invite,previous){return !invite.autoConfirmed&&previous!==invite.status&&['confirmed','declined','tentative'].includes(invite.status);}

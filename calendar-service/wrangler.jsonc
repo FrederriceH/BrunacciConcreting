@@ -1,0 +1,30 @@
+{
+  "name": "brunacci-calendar",
+  "main": "worker.bundle.js",
+  "compatibility_date": "2026-11-29",
+  "workers_dev": true,
+  "vars": {
+    "APP_ORIGIN": "https://frederriceh.github.io",
+    "OWNER_EMAIL": "",
+    "MAIL_FROM": ""
+  },
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "brunacci-calendar",
+      "database_id": "00000000-0000-0000-0000-000000000000",
+      "migrations_dir": "migrations"
+    }
+  ],
+  "triggers": {
+    "crons": [
+      "*/5 * * * *"
+    ]
+  },
+  "secrets": {
+    "required": [
+      "ADMIN_KEY",
+      "RESEND_API_KEY"
+    ]
+  }
+}
