@@ -1,0 +1,6 @@
+export class Repository {
+ constructor(repository,token){if(!/^[\w.-]+\/[\w.-]+$/.test(repository))throw Error('Invalid calendar repository.');this.root='https://api.github.com/repos/'+repository;this.token=token;this.shas={};}
+ async call(path,options={}){const r=await fetch(this.root+path,{...options,signal:AbortSignal.timeout(45000),headers:{Accept:'application/vnd.github+json',Authorization:'Bearer '+this.token,'X-GitHub-Api-Version':'2022-11-28','Content-Type':'application/json',...options.headers}});if(!r.ok)throw Object.assign(Error('GitHub calendar storage request failed ('+r.status+').'),{status:r.status});return r.status===204?null:r.json();}
+ async read(path,fallback){try{const f=await this.call('/contents/'+path);if(f.encoding!=='base64')throw Error('Calendar state exceeds supported size.');this.shas[path]=f.sha;return JSON.parse(Buffer.from(f.content,'base64').toString());}catch(e){if(e.status===404){this.shas[path]=null;return fallback;}throw e;}}
+ async write(path,value){const r=await this.call('/contents/'+path,{method:'PUT',body:JSON.stringify({message:'Update private work calendar',content:Buffer.from(JSON.stringify(value)).toString('base64'),...(this.shas[path]?{sha:this.shas[path]}:{})})});this.shas[path]=r.content.sha;}
+}

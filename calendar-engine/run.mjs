@@ -1,0 +1,43 @@
+import nodemailer from 'nodemailer';
+import {ImapFlow} from 'imapflow';
+import {simpleParser} from 'mailparser';
+import {Repository} from './github.js';
+import {project,validateProjection,applyProjection,publicInvitations} from './core.js';
+import {applyReply,deliver,outgoing} from './mail.js';
+import {publishFeeds} from './feeds.js';
+const env=process.env,owner=(env.CALENDAR_MAIL_USER||'').trim().toLowerCase(),password=(env.CALENDAR_MAIL_PASSWORD||'').replace(/\s/g,'');
+async function run(){
+ if(!owner||!password||!env.CALENDAR_BACKUP_TOKEN){console.log('Calendar inactive: add the three calendar secrets using docs/GMAIL-CALENDAR.md.');return;}
+ if(!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(owner))throw Error('Invalid Gmail account address.');
+ const repo=new Repository(env.CALENDAR_BACKUP_REPOSITORY||'FrederriceH/BCBackups',env.CALENDAR_BACKUP_TOKEN);
+ const backup=await repo.read('backup/state.json',null);if(!backup||backup.format!=='brunacci-v1'||backup.state?.settings?.main?.calendarMode!=='github'){console.log('Calendar inactive: enable Gmail calendar in the app.');return;}
+ const doc=await repo.read('calendar/engine.json',{events:{},people:{},jobs:{},feeds:{},invitations:{},mail:{},icalRevision:0});
+ let saved=JSON.stringify(doc);const save=async()=>{const value=JSON.stringify(doc);if(value!==saved){await repo.write('calendar/engine.json',doc);saved=value;}};let issue='';
+ try{
+  await applyProjection(doc,validateProjection(project(backup.state)),owner);
+  const retry=backup.state.settings.main.calendarRetryNonce;if(retry&&doc.retryNonce!==retry){for(const m of Object.values(doc.mail))if(['failed','uncertain'].includes(m.state)){m.state='pending';m.attempts=0;delete m.nextAttempt;}doc.retryNonce=retry;}await save();
+  const auth={user:owner,pass:password};
+  const client=new ImapFlow({host:'imap.gmail.com',port:993,secure:true,auth,logger:false,socketTimeout:30000,connectionTimeout:30000});
+  try{
+   await client.connect();const lock=await client.getMailboxLock('INBOX');
+   try{
+    const validity=String(client.mailbox.uidValidity),cursor=doc.inbox?.validity===validity?doc.inbox.uid:0;
+    const since=new Date(Date.now()-30*86400000);
+    const uids=(await client.search({since},{uid:true})).filter(n=>n>cursor).sort((a,b)=>a-b).slice(0,200);
+    // Fetch without changing Seen or moving/deleting messages.
+    for(const uid of uids){
+     const meta=await client.fetchOne(uid,{size:true,envelope:true},{uid:true});const from=meta?.envelope?.from||[];const known=from.length===1&&Object.values(doc.invitations).some(i=>i.email.toLowerCase()===from[0].address?.toLowerCase());if(known&&meta.size<=2*1024*1024){const message=await client.fetchOne(uid,{source:true},{uid:true});if(message?.source){const parsed=await simpleParser(message.source,{skipHtmlToText:true,skipTextToHtml:true,maxHtmlLengthToParse:0});applyReply(doc,parsed);}}
+     doc.inbox={validity,uid};await save();
+    }
+   }finally{lock.release();}
+  }finally{await client.logout().catch(()=>{});}
+  const smtp=nodemailer.createTransport({host:'smtp.gmail.com',port:465,secure:true,auth,logger:false,debug:false,connectionTimeout:30000,greetingTimeout:30000,socketTimeout:30000});
+  try{await smtp.verify();await deliver(doc,m=>smtp.sendMail(outgoing(doc,m,owner)),save);}finally{smtp.close();}
+ }catch{issue='Gmail connection or calendar storage needs attention. Check the Gmail app password and GitHub backup secret.';}
+ const invitations=publicInvitations(doc).map(i=>{const inv=doc.invitations[i.id];const m=Object.values(doc.mail).find(m=>m.invitationId===i.id&&m.sequence===inv.sequence&&['failed','uncertain','sending'].includes(m.state));return {...i,delivery:m?.state||i.delivery};});
+ await repo.read('calendar/status.json',null);
+ const feeds=await publishFeeds(backup.state);
+ await repo.write('calendar/status.json',{format:'brunacci-calendar-v1',checkedAt:new Date().toISOString(),owner,issue,invitations,feeds});
+ if(issue){process.exitCode=1;console.log(issue);}else console.log('Gmail calendar processed. Private mail and job data remain in BCBackups.');
+}
+run().catch(()=>{console.error('Calendar stopped safely. Check access to the private backup repository.');process.exitCode=1;});

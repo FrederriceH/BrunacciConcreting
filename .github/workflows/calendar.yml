@@ -1,0 +1,46 @@
+name: Gmail work calendar
+on:
+  schedule:
+    - cron: '3-58/5 * * * *'
+  workflow_dispatch:
+permissions:
+  contents: write
+  actions: write
+concurrency:
+  group: gmail-calendar
+  cancel-in-progress: false
+jobs:
+  calendar:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Send invitations and read Gmail responses
+        id: mail
+        run: node calendar-engine/run.mjs
+        env:
+          CALENDAR_MAIL_USER: ${{ secrets.CALENDAR_MAIL_USER }}
+          CALENDAR_MAIL_PASSWORD: ${{ secrets.CALENDAR_MAIL_PASSWORD }}
+          CALENDAR_BACKUP_TOKEN: ${{ secrets.CALENDAR_BACKUP_TOKEN }}
+      - name: Publish shared calendar changes
+        if: ${{ always() && steps.mail.outcome != 'skipped' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if [ ! -d public/calendars ]; then exit 0; fi
+          git add -- public/calendars
+          if git diff --cached --quiet; then exit 0; fi
+          git config user.name 'Brunacci Calendar'
+          git config user.email 'calendar@users.noreply.github.com'
+          git commit -m 'Update shared work calendars'
+          git pull --rebase origin main
+          git push origin HEAD:main
+          # GITHUB_TOKEN commits do not trigger push workflows; dispatch Pages explicitly.
+          gh workflow run pages.yml --ref main

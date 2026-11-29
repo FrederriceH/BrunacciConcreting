@@ -168,9 +168,7 @@ try{
   await page.getByRole('button',{name:'Create link',exact:true}).click();
   await page.waitForFunction(()=>document.querySelector('.link-box')?.textContent.includes('.ics'));
   await page.waitForTimeout(600);
-  assert.ok([...backupFiles.keys()].some(k=>/^app:public\/calendars\/[a-f0-9]{64}\.ics$/.test(k)));
-  const calendarFile=[...backupFiles].find(([k])=>k.startsWith('app:public/calendars/'))[1];
-  const ics=Buffer.from(calendarFile.content,'base64').toString();assert.match(ics,/Sam - Work/);assert.doesNotMatch(ics,/Test driveway|Pat Worker|Edited with no reception/);
+  assert.equal([...backupFiles.keys()].some(k=>k.startsWith('app:')),false,'Sharing is queued privately; GitHub Actions publishes the feed without a phone publishing key');
   await page.getByRole('button',{name:'Close',exact:true}).click();
   assert.equal([...backupFiles.keys()].some(k=>/^app:(backup|photos)\//.test(k)),false,'Business data stays in the backup repository');
   assert.ok(backupFiles.has('backup/state.json'));assert.ok([...backupFiles.keys()].some(k=>k.startsWith('photos/')));assert.ok([...backupFiles.keys()].some(k=>k.startsWith('invoices/')));
@@ -206,8 +204,7 @@ try{
    await page.locator('[data-view="crew"]').click();assert.match(await page.locator('main').innerText(),/Pat Worker/);assert.doesNotMatch(await page.locator('main').innerText(),/Unsaved draft/);
    console.log(name+': automatic update preserved an open form and retained saved data after reload');
   }finally{await writeFile('dist/sw.js',sw);}
-  await page.evaluate(()=>{const previous=window.fetch.bind(window);window.fetch=(input,options={})=>{const url=typeof input==='string'?input:input.url;if(url.startsWith('https://calendar.example.test/api/'))return Promise.resolve(Response.json(url.endsWith('/status')?{ok:true,emailReady:true}:{invitations:[],feeds:[],emailReady:true,failed:0}));return previous(input,options);};});
-  await page.locator('[data-view="more"]').click();await page.locator('[data-action="calendar-service-setup"]').click();await page.locator('[name="url"]').fill('https://calendar.example.test');await page.locator('[name="key"]').fill('fixture-calendar-key-'.repeat(3));page.once('dialog',d=>d.accept());await page.getByRole('button',{name:'Connect calendar',exact:true}).click();await page.locator('#modal').waitFor({state:'hidden'});assert.equal(await page.getByRole('heading',{name:'Google Calendar',exact:true}).isVisible(),false);assert.match(await page.locator('main').innerText(),/Connected · invitations and replies run in the cloud/);
+  await page.locator('[data-view="more"]').click();await page.locator('[data-action="calendar-service-setup"]').click();assert.match(await page.locator('#modal').innerText(),/CALENDAR_MAIL_PASSWORD/);assert.equal(await page.locator('[name="key"]').count(),0);await page.locator('[name="enabled"]').check();page.once('dialog',d=>d.accept());await page.getByRole('button',{name:'Save calendar setup',exact:true}).click();await page.locator('#modal').waitFor({state:'hidden'});assert.equal(await page.getByRole('heading',{name:'Google Calendar',exact:true}).count(),0);assert.match(await page.locator('main').innerText(),/Waiting for the first GitHub calendar run/);
   assert.deepEqual(errors,[]);
   console.log(name+': offline create/edit/reload, contractors, booking, expenses and photo persistence passed');
   }catch(error){console.error(name+' failed:',await page.locator('body').innerText());await page.screenshot({path:'screenshots/'+name+'-failure.png',fullPage:true});throw error;}finally{await browser.close();}

@@ -3,7 +3,7 @@ Offline-first iPhone app for jobs, contractors, photos and scheduling.
 
 The app and its custom logic are hosted on GitHub Pages. The separate **private FrederriceH/BCBackups repository** stores backups and photos through GitHub's API. No separately hosted custom server is used.
 
-Google Calendar handles calendar invitations, updates and contractor responses directly. Apple Calendar users receive normal calendar invitations.
+GitHub Actions sends calendar invitations and reads responses using Gmail SMTP/IMAP. Apple, Google and Outlook can subscribe to shared calendar links. No separate app host is used.
 
 ## Features
 - Month calendar; selectable excavate, prep and pour days; assigned contractors.
@@ -20,7 +20,7 @@ Google Calendar handles calendar invitations, updates and contractor responses d
 ## Setup
 See [docs/SETUP.md](docs/SETUP.md). Open in Safari → Share → Add to Home Screen.
 
-Backup needs a private repository and a narrowly scoped access key entered in the app. Calendar invitations need a Google OAuth client ID and calendar connection. Local functions work before these are configured.
+Backup needs a private repository and a narrowly scoped access key entered in the app. Calendar invitations need one-time Gmail credentials in GitHub Secrets; see [Gmail setup](docs/GMAIL-CALENDAR.md). Local functions work before these are configured.
 
 ## Offline and recovery
 IndexedDB stores phone data; a service worker caches the app. Sync runs while open, when connection returns and when reopened.
@@ -29,7 +29,7 @@ A replacement phone can reconnect the same private repository using a valid acce
 
 Credentials stay on the phone and are excluded from backup files. A new GitHub key can be generated after phone loss. Unsynced work cannot be recovered from GitHub.
 
-The app's calendar is authoritative. Google delivers invitations and stores replies while the app is closed. Replies refresh when its Google connection is active; Google periodically requires reconnecting. Schedule and location changes invalidate previous confirmations and send updates while connected.
+The app's calendar is authoritative. GitHub's scheduled workflow processes invitations, updates, cancellations and Gmail replies while the phone is closed. GitHub schedules can be delayed. The app reads results from private backup storage when online. A Google Calendar client ID or repeated Google reconnect is not needed.
 
 ## Development
 Node 24:

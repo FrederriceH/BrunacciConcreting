@@ -5,12 +5,18 @@
   "type": "module",
   "scripts": {
     "test": "node --test tests/*.test.mjs",
-    "check": "node --check public/updates.js && node --check public/connection.js && node --check public/addresses.js && node --check public/app.js && node --check public/domain.js && node --check public/github-store.js && node --check public/google-calendar.js && node --check public/sw.js && node --check scripts/browser-test.mjs && node --check public/calendar-service.js && node --check calendar-service/core.js && node --check calendar-service/worker.js",
+    "check": "node --check public/updates.js && node --check public/connection.js && node --check public/addresses.js && node --check public/app.js && node --check public/domain.js && node --check public/github-store.js && node --check public/google-calendar.js && node --check public/sw.js && node --check scripts/browser-test.mjs && node --check public/github-calendar.js && node --check calendar-engine/core.js && node --check calendar-engine/mail.js && node --check calendar-engine/run.mjs",
     "build": "node scripts/build.mjs",
     "dev": "npm run build && node scripts/serve.mjs"
   },
   "devDependencies": {
-    "sharp": "0.34.4",
-    "playwright": "1.56.1"
+    "playwright": "1.56.1",
+    "sharp": "0.34.4"
+  },
+  "dependencies": {
+    "ical.js": "2.2.1",
+    "imapflow": "2.12.2",
+    "mailparser": "3.15.0",
+    "nodemailer": "10.6.1"
   }
 }
