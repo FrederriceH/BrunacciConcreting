@@ -35,7 +35,7 @@ async function route(request,env,ctx){
   if(path==='/api/sync'&&request.method==='POST'){
    const text=await request.text();if(text.length>950000)return json({error:'Calendar sync is too large.'},413);const input=validateProjection(JSON.parse(text));
    const {doc}=await change(env,d=>applyProjection(d,input,env.OWNER_EMAIL||''));ctx.waitUntil(deliver(env).catch(()=>{}));
-   return json({invitations:publicInvitations(doc),feeds:Object.values(doc.feeds).map(f=>({id:f.id,url:env.PUBLIC_URL.replace(/\/$/,'')+'/feeds/'+f.token+'.ics'})),emailReady:ready(env),failed:Object.values(doc.mail).filter(m=>m.state==='failed').length});
+   return json({calendar:project(doc),invitations:publicInvitations(doc),feeds:Object.values(doc.feeds).map(f=>({id:f.id,url:env.PUBLIC_URL.replace(/\/$/,'')+'/feeds/'+f.token+'.ics'})),emailReady:ready(env),failed:Object.values(doc.mail).filter(m=>m.state==='failed').length});
   }
   return json({error:'Unknown calendar action.'},404);
  }
