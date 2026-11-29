@@ -1,8 +1,14 @@
 name: Gmail work calendar
+run-name: ${{ inputs.setup_id && format('Check Gmail {0}', inputs.setup_id) || 'Process work calendar' }}
 on:
   schedule:
     - cron: '3-58/5 * * * *'
   workflow_dispatch:
+    inputs:
+      setup_id:
+        description: In-app Gmail connection check (no invitations sent)
+        required: false
+        type: string
 permissions:
   contents: write
   actions: write
@@ -26,6 +32,7 @@ jobs:
         id: mail
         run: node calendar-engine/run.mjs
         env:
+          CALENDAR_SETUP_ID: ${{ inputs.setup_id }}
           CALENDAR_MAIL_USER: ${{ secrets.CALENDAR_MAIL_USER }}
           CALENDAR_MAIL_PASSWORD: ${{ secrets.CALENDAR_MAIL_PASSWORD }}
           CALENDAR_BACKUP_TOKEN: ${{ secrets.CALENDAR_BACKUP_TOKEN }}

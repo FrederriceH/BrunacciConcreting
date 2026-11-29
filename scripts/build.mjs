@@ -1,6 +1,8 @@
+import {build} from 'esbuild';
 import {mkdir,rm,cp,writeFile} from 'node:fs/promises';
 import sharp from 'sharp';
 await rm('dist',{recursive:true,force:true});await cp('public','dist',{recursive:true});await mkdir('dist/assets/images',{recursive:true});
+await build({entryPoints:['scripts/setup-crypto.mjs'],bundle:true,format:'esm',platform:'browser',target:'es2022',minify:true,external:['node:crypto'],outfile:'dist/setup-crypto.js'});
 const browserHeaders={'User-Agent':'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36','Accept':'text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,*/*;q=0.8','Accept-Language':'en-AU,en;q=0.9'};
 async function get(url){const r=await fetch(url,{headers:browserHeaders,signal:AbortSignal.timeout(25000)});if(!r.ok)throw Error(url+': '+r.status);return r;}
 let selected=null;

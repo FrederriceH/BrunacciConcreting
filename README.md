@@ -20,7 +20,7 @@ GitHub Actions sends calendar invitations and reads responses using Gmail SMTP/I
 ## Setup
 See [docs/SETUP.md](docs/SETUP.md). Open in Safari → Share → Add to Home Screen.
 
-Backup needs a private repository and a narrowly scoped access key entered in the app. Calendar invitations need one-time Gmail credentials in GitHub Secrets; see [Gmail setup](docs/GMAIL-CALENDAR.md). Local functions work before these are configured.
+Backup needs a private repository and a narrowly scoped access key entered in the app. Connect Gmail inside More → Set up Gmail. The app saves the encrypted credentials and tests the connection automatically; see [Gmail setup](docs/GMAIL-CALENDAR.md). Local functions work before these are configured.
 
 ## Offline and recovery
 IndexedDB stores phone data; a service worker caches the app. Sync runs while open, when connection returns and when reopened.

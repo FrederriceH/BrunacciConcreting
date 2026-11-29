@@ -1,4 +1,5 @@
 import {readCalendarStatus} from './github-calendar.js';
+import {GmailSetup,gmailCredentials,setupKeyURL,waitForGmail} from './gmail-setup.js';
 import {APP_VERSION,manageUpdates} from './updates.js';
 import {GitHubBackup} from './github-store.js';
 import {BACKUP_REPOSITORY,APP_REPOSITORY,queueMissingRecords,retireOldConnection} from './connection.js';
@@ -224,7 +225,7 @@ async function makeMap(){
 }
 function morePage(){
  const status=box.calendarStatus,ready=githubCalendar();
- return header('More','')+'<div class="card"><h2>Work calendar</h2><p class="muted">'+(ready?(status?.checkedAt?'Gmail checked '+new Date(status.checkedAt).toLocaleString('en-AU'):'Waiting for the first GitHub calendar run'):'Gmail invitations · GitHub hosting')+'</p><div class="actions"><button data-action="calendar-service-setup">'+(ready?'Calendar setup':'Set up Gmail')+'</button><button class="secondary" data-action="feeds">Share calendar</button><button class="ghost" data-action="calendar-settings">Options</button></div>'+(calendarError?'<p class="field-error">'+esc(calendarError)+'</p><button class="ghost" data-action="retry-calendar-mail">Review and retry emails</button>':'')+'</div><div class="card"><div class="settings-row"><div><h2>Backup</h2><small>'+esc(box.lastSync?'Saved '+new Date(box.lastSync).toLocaleString('en-AU'):'On this phone')+'</small></div><button data-action="'+(box.github?'sync':'login')+'">'+(box.github?'Sync now':'Connect backup')+'</button></div>'+(syncError?'<p class="field-error">'+esc(syncError)+'</p>':'')+'</div><div class="card"><button class="secondary full" data-view="map">Job map</button><details style="margin-top:20px"><summary>Other options</summary><p class="muted" style="margin-top:12px">Version '+APP_VERSION+'</p><div class="actions"><button class="ghost" data-action="export">Export backup</button><button class="ghost" data-action="import">Import backup</button><button class="ghost" data-action="export-calendar">Download calendar</button><button class="ghost" data-action="storage">Phone storage</button><button class="ghost" data-action="install">Add to Home Screen</button>'+(box.github?'<button class="ghost" data-action="login">Change backup key</button><button class="danger" data-action="logout">Sign out</button>':'')+'</div></details></div>';
+ return header('More','')+'<div class="card"><h2>Work calendar</h2><p class="muted">'+(box.gmailSetupPending?'Gmail connection check pending':ready?(status?.checkedAt?'Gmail checked '+new Date(status.checkedAt).toLocaleString('en-AU'):'Waiting for the first GitHub calendar run'):'Gmail invitations · GitHub hosting')+'</p><div class="actions"><button data-action="calendar-service-setup">'+(ready?'Calendar setup':'Set up Gmail')+'</button><button class="secondary" data-action="feeds">Share calendar</button><button class="ghost" data-action="calendar-settings">Options</button></div>'+(calendarError?'<p class="field-error">'+esc(calendarError)+'</p>'+((status?.invitations||[]).some(i=>['uncertain','failed'].includes(i.delivery))?'<button class="ghost" data-action="retry-calendar-mail">Review and retry emails</button>':''):'')+'</div><div class="card"><div class="settings-row"><div><h2>Backup</h2><small>'+esc(box.lastSync?'Saved '+new Date(box.lastSync).toLocaleString('en-AU'):'On this phone')+'</small></div><button data-action="'+(box.github?'sync':'login')+'">'+(box.github?'Sync now':'Connect backup')+'</button></div>'+(syncError?'<p class="field-error">'+esc(syncError)+'</p>':'')+'</div><div class="card"><button class="secondary full" data-view="map">Job map</button><details style="margin-top:20px"><summary>Other options</summary><p class="muted" style="margin-top:12px">Version '+APP_VERSION+'</p><div class="actions"><button class="ghost" data-action="export">Export backup</button><button class="ghost" data-action="import">Import backup</button><button class="ghost" data-action="export-calendar">Download calendar</button><button class="ghost" data-action="storage">Phone storage</button><button class="ghost" data-action="install">Add to Home Screen</button>'+(box.github?'<button class="ghost" data-action="login">Change backup key</button><button class="danger" data-action="logout">Sign out</button>':'')+'</div></details></div>';
 }
 function jobForm(id){
  const j=box.state.jobs[id]||{id:uid(),title:'',status:'planned',waste:10};
@@ -290,9 +291,12 @@ async function runSync(){
   }
  }catch(error){syncError=error.status===401?'Reconnect backup to resume syncing.':error.message;}
  try{
-  if(githubCalendar()&&box.github&&!box.conflicts.length){
+  if((githubCalendar()||box.gmailSetupPending)&&box.github&&!box.conflicts.length){
    const result=await readCalendarStatus(backup());await updateBox(b=>{
     b.calendarStatus=result;
+    if(b.gmailSetupPending&&result.setup?.id===b.gmailSetupPending.id&&result.setup.state==='connected'){
+     const old=b.state.settings.main,record={...DEFAULT_SETTINGS,...old,id:'main',calendarMode:'github'};b.state.settings.main=record;b.pending=queueChange(b.pending,'settings',record,old);delete b.gmailSetupPending;delete b.calendarService;b.outbox={};
+    }
     for(const inv of result.invitations||[]){const record={...inv,source:'brunacci'},previous=b.state.invitations[inv.id];
      for(const old of Object.values(b.state.invitations))if(!old.deleted&&old.source!=='brunacci'&&old.eventId===inv.eventId&&old.contractorId===inv.contractorId){const next={...old,deleted:true};b.state.invitations[old.id]=next;b.pending=queueChange(b.pending,'invitations',next,old);}
      if(JSON.stringify({...previous,version:undefined,updatedAt:undefined,mutationId:undefined})!==JSON.stringify(record)){b.state.invitations[record.id]=record;b.pending=queueChange(b.pending,'invitations',record,previous);}
@@ -375,9 +379,45 @@ async function requestWork(eventId,contractorId,email){
 }
 function reconnectGoogleIfNeeded(){}
 
+let gmailSetupBusy=false;
+async function flushSetupBackup(){
+ for(let attempt=0;attempt<12;attempt++){await sync();if(syncError)throw Error(syncError);if(box.conflicts.length)throw Error('Resolve the backup conflict first.');if(!Object.keys(box.pending).length&&!Object.keys(box.uploads).length)return;await new Promise(r=>setTimeout(r,200));}
+ throw Error('Backup is still syncing. Wait a moment and try Connect Gmail again.');
+}
+async function finishGmailSetup(id,client,onProgress){
+ const since=box.gmailSetupPending?.startedAt||new Date().toISOString();
+ const result=await waitForGmail({setupId:id,readStatus:()=>readCalendarStatus(backup()),onProgress,...(client?{checkRun:()=>client.latestRun(since,id)}:{})});
+ await updateBox(b=>{b.calendarStatus=result;delete b.gmailSetupPending;delete b.calendarService;b.outbox={};});
+ await save('settings',{...getSettings(),id:'main',calendarMode:'github'});await flushSetupBackup();calendarError='';
+ if(client)try{await client.start();}catch{/* Verified credentials remain active; the scheduled run will pick up work. */}
+ render();return result;
+}
 function calendarServiceSetup(){
- dialog('Gmail calendar','<p>GitHub runs the calendar, even when this app is closed. Gmail sends invitations and receives replies.</p><ol><li><a href="https://myaccount.google.com/apppasswords" target="_blank" rel="noopener">Create a Gmail app password</a> (requires Google 2-Step Verification).</li><li><a href="https://github.com/FrederriceH/BrunacciConcreting/settings/secrets/actions" target="_blank" rel="noopener">Add these GitHub Actions secrets</a>:<ul><li><code>CALENDAR_MAIL_USER</code> — Gmail address</li><li><code>CALENDAR_MAIL_PASSWORD</code> — Gmail app password</li><li><code>CALENDAR_BACKUP_TOKEN</code> — key with Contents read/write for the private BCBackups repo</li></ul></li></ol><p>Contractors can accept the calendar invitation or reply Accept, Maybe or Decline. GitHub checks periodically; updates may take several minutes.</p><p><a href="https://github.com/FrederriceH/BrunacciConcreting/actions/workflows/calendar.yml" target="_blank" rel="noopener">Calendar runs · Run workflow</a> · <a href="https://github.com/FrederriceH/BrunacciConcreting/blob/main/docs/GMAIL-CALENDAR.md" target="_blank" rel="noopener">Setup details</a></p><form>'+check('Enable Gmail calendar for this account','enabled',githubCalendar())+formEnd('Save calendar setup'));
- onForm(async data=>{if(data.has('enabled')&&!box.github)throw Error('Connect the private backup first.');if(data.has('enabled')&&!githubCalendar()&&!confirm('Enable Gmail invitations for upcoming assigned days? Existing Google events stay in Google.'))throw Error('Calendar setup unchanged.');await save('settings',{...getSettings(),id:'main',calendarMode:data.has('enabled')?'github':'off'});await updateBox(b=>{delete b.calendarService;if(data.has('enabled'))b.outbox={};});try{localStorage.removeItem('brunacci-google-session');sessionStorage.removeItem('brunacci-google-session');}catch{}await sync();if(syncError)throw Error(syncError);});
+ const current=box.calendarStatus,pending=box.gmailSetupPending;
+ dialog('Connect Gmail','<form>'+field('Gmail address','gmailEmail',pending?.email||current?.owner||'','email','required autocomplete="email" autocapitalize="none" spellcheck="false"')+field('Gmail app password','gmailPassword','','password','required autocomplete="off" placeholder="16 letters"')+'<p class="muted"><a href="https://myaccount.google.com/apppasswords" target="_blank" rel="noopener">Get a Gmail app password</a> · Name it Brunacci, then paste the 16 letters here. Google requires <a href="https://myaccount.google.com/security" target="_blank" rel="noopener">2-Step Verification</a>.</p><details id="gmail-key-details"><summary>GitHub setup access</summary><p>Create this key once, selecting <b>BrunacciConcreting</b>. The permissions are prefilled.</p><a class="button secondary" href="'+esc(setupKeyURL)+'" target="_blank" rel="noopener">Create setup key</a>'+field('Setup key','setupToken','','password','autocomplete="off" placeholder="Paste only if requested"')+'</details><p class="muted">Connect checks Gmail, then enables invitations for assigned days. Your saved backup key is reused automatically.</p><p id="gmail-progress" role="status" aria-live="polite"></p><div class="field-error" role="alert">'+esc(current?.setup?.state==='error'?current.setup.issue:'')+'</div><div class="actions"><button type="submit">Connect Gmail</button>'+(pending?'<button type="button" class="secondary" id="gmail-check">Check connection</button>':'')+(githubCalendar()?'<button type="button" class="ghost" id="gmail-disconnect">Disconnect</button>':'')+'<button type="button" class="ghost" data-action="close">Cancel</button></div></form>');
+ const form=modal.querySelector('form'),progress=modal.querySelector('#gmail-progress');let setupClient=null;
+ const show=text=>{if(progress.isConnected)progress.textContent=text;};
+ const busy=enabled=>{gmailSetupBusy=enabled;for(const button of modal.querySelectorAll('button'))button.disabled=enabled;};
+ const preventClose=e=>{if(gmailSetupBusy)e.preventDefault();};modal.addEventListener('cancel',preventClose);modal.addEventListener('close',()=>modal.removeEventListener('cancel',preventClose),{once:true});
+ const check=modal.querySelector('#gmail-check');if(check)check.onclick=async()=>{busy(true);try{await finishGmailSetup(pending.id,null,show);modal.close();toast('Gmail connected. Invitations are automatic.');}catch(e){form.querySelector('.field-error').textContent=e.message;}finally{busy(false);}};
+ const disconnect=modal.querySelector('#gmail-disconnect');if(disconnect)disconnect.onclick=async()=>{await save('settings',{...getSettings(),id:'main',calendarMode:'off'});await updateBox(b=>{delete b.gmailSetupPending;});await flushSetupBackup();modal.close();toast('Calendar delivery paused.');};
+ onForm(async data=>{
+  if(!navigator.onLine)throw Error('Connect to the internet to set up Gmail.');
+  if(!box.github)throw Error('Connect backup first; Gmail uses that saved connection.');
+  const credentials=gmailCredentials(data.get('gmailEmail'),data.get('gmailPassword')),id=uid(),startedAt=new Date().toISOString();
+  const enteredKey=data.get('setupToken').trim(),client=enteredKey?new GmailSetup(enteredKey):setupClient||new GmailSetup(box.github.token);busy(true);
+  try{
+   // Pause delivery until the new credentials have actually passed a Gmail connection test.
+   show('Saving calendar settings…');await updateBox(b=>{delete b.gmailSetupPending;});await save('settings',{...getSettings(),id:'main',calendarMode:'off'});await flushSetupBackup();
+   await client.configure({email:credentials.email,password:credentials.password,backupToken:box.github.token,setupId:id,onProgress:show});
+   setupClient=client;form.elements.gmailPassword.value='';form.elements.setupToken.value='';
+   await updateBox(b=>{b.gmailSetupPending={id,startedAt,email:credentials.email};});
+   await finishGmailSetup(id,client,show);toast('Gmail connected. Invitations are automatic.');
+  }catch(error){
+   if(error.code==='SETUP_ACCESS'){const details=form.querySelector('#gmail-key-details');details.open=true;details.querySelector('input').focus();}
+   throw error;
+  }finally{busy(false);}
+ });
 }
 
 function calendarSettings(){

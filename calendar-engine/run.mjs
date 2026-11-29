@@ -5,21 +5,35 @@ import {Repository} from './github.js';
 import {project,validateProjection,applyProjection,publicInvitations} from './core.js';
 import {applyReply,deliver,outgoing} from './mail.js';
 import {publishFeeds} from './feeds.js';
+import {checkGmail,gmailError} from './setup.mjs';
 const env=process.env,owner=(env.CALENDAR_MAIL_USER||'').trim().toLowerCase(),password=(env.CALENDAR_MAIL_PASSWORD||'').replace(/\s/g,'');
 async function run(){
+ if(env.CALENDAR_SETUP_ID){
+  if(!/^[a-f0-9-]{36}$/.test(env.CALENDAR_SETUP_ID))throw Error('Invalid setup check.');
+  if(!env.CALENDAR_BACKUP_TOKEN)throw Error('Calendar backup access has not been saved. Reconnect Gmail in the app.');
+  const repo=new Repository(env.CALENDAR_BACKUP_REPOSITORY||'FrederriceH/BCBackups',env.CALENDAR_BACKUP_TOKEN);
+  const old=await repo.read('calendar/status.json',{format:'brunacci-calendar-v1',invitations:[],feeds:[]});
+  const result={...old,format:'brunacci-calendar-v1',owner,issue:'',setup:{id:env.CALENDAR_SETUP_ID,state:'checking',stage:'inbox'},checkedAt:new Date().toISOString()};
+  const report=async stage=>{result.setup.stage=stage;result.checkedAt=new Date().toISOString();await repo.write('calendar/status.json',result);};
+  await report('inbox');
+  const outcome=await checkGmail({owner,password,onStage:report});
+  result.setup={...result.setup,...outcome};result.issue=outcome.issue;result.checkedAt=new Date().toISOString();await repo.write('calendar/status.json',result);
+  console.log(outcome.state==='connected'?'Gmail sending and inbox access verified. No invitations sent by this check.':outcome.issue);
+  if(outcome.state!=='connected')process.exitCode=1;return;
+ }
  if(!owner||!password||!env.CALENDAR_BACKUP_TOKEN){console.log('Calendar inactive: add the three calendar secrets using docs/GMAIL-CALENDAR.md.');return;}
  if(!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(owner))throw Error('Invalid Gmail account address.');
  const repo=new Repository(env.CALENDAR_BACKUP_REPOSITORY||'FrederriceH/BCBackups',env.CALENDAR_BACKUP_TOKEN);
  const backup=await repo.read('backup/state.json',null);if(!backup||backup.format!=='brunacci-v1'||backup.state?.settings?.main?.calendarMode!=='github'){console.log('Calendar inactive: enable Gmail calendar in the app.');return;}
  const doc=await repo.read('calendar/engine.json',{events:{},people:{},jobs:{},feeds:{},invitations:{},mail:{},icalRevision:0});
- let saved=JSON.stringify(doc);const save=async()=>{const value=JSON.stringify(doc);if(value!==saved){await repo.write('calendar/engine.json',doc);saved=value;}};let issue='';
+ let saved=JSON.stringify(doc);const save=async()=>{const value=JSON.stringify(doc);if(value!==saved){await repo.write('calendar/engine.json',doc);saved=value;}};let issue='',stage='calendar';
  try{
   await applyProjection(doc,validateProjection(project(backup.state)),owner);
   const retry=backup.state.settings.main.calendarRetryNonce;if(retry&&doc.retryNonce!==retry){for(const m of Object.values(doc.mail))if(['failed','uncertain'].includes(m.state)){m.state='pending';m.attempts=0;delete m.nextAttempt;}doc.retryNonce=retry;}await save();
   const auth={user:owner,pass:password};
   const client=new ImapFlow({host:'imap.gmail.com',port:993,secure:true,auth,logger:false,socketTimeout:30000,connectionTimeout:30000});
   try{
-   await client.connect();const lock=await client.getMailboxLock('INBOX');
+   stage='inbox';await client.connect();const lock=await client.getMailboxLock('INBOX');
    try{
     const validity=String(client.mailbox.uidValidity),cursor=doc.inbox?.validity===validity?doc.inbox.uid:0;
     const since=new Date(Date.now()-30*86400000);
@@ -32,8 +46,8 @@ async function run(){
    }finally{lock.release();}
   }finally{await client.logout().catch(()=>{});}
   const smtp=nodemailer.createTransport({host:'smtp.gmail.com',port:465,secure:true,auth,logger:false,debug:false,connectionTimeout:30000,greetingTimeout:30000,socketTimeout:30000});
-  try{await smtp.verify();await deliver(doc,m=>smtp.sendMail(outgoing(doc,m,owner)),save);}finally{smtp.close();}
- }catch{issue='Gmail connection or calendar storage needs attention. Check the Gmail app password and GitHub backup secret.';}
+  try{stage='sending';await smtp.verify();await deliver(doc,m=>smtp.sendMail(outgoing(doc,m,owner)),save);}finally{smtp.close();}
+ }catch(error){issue=gmailError(error,stage);}
  const invitations=publicInvitations(doc).map(i=>{const inv=doc.invitations[i.id];const m=Object.values(doc.mail).find(m=>m.invitationId===i.id&&m.sequence===inv.sequence&&['failed','uncertain','sending'].includes(m.state));return {...i,delivery:m?.state||i.delivery};});
  await repo.read('calendar/status.json',null);
  const feeds=await publishFeeds(backup.state);

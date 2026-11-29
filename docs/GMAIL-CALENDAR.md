@@ -2,23 +2,28 @@
 
 The phone app and shared calendar links are hosted on GitHub Pages. GitHub Actions runs the email/calendar processing. There is no separately deployed server and no ChatGPT dependency. Gmail is the mail transport; Google Calendar sign-in and a Google client ID are not used.
 
-## One-time activation
+## Connect inside the app
 
-1. Use the Gmail account that should send work invitations. Turn on Google **2-Step Verification**, then create an **app password** at https://myaccount.google.com/apppasswords. Use a dedicated work mailbox if possible. Some managed Google accounts do not allow app passwords; the account administrator must allow them.
-2. In the **BrunacciConcreting application repository** (not BCBackups), open Settings → Secrets and variables → Actions → New repository secret. Add:
+1. Open **More → Set up Gmail**.
+2. Enter the Gmail address. Tap **Get a Gmail app password**, name it Brunacci, and paste the 16 letters into the form. Google requires 2-Step Verification. Use this app password, not your usual Google password.
+3. Tap **Connect Gmail**. The app reuses the existing private backup key, encrypts and saves the three GitHub Actions secrets, starts a connection test, checks inbox and sending access, then enables automatic invitations. No test invitations are sent during the connection check. After verification, real upcoming assigned work days are processed automatically.
+4. If the app requests GitHub setup access, open **Create setup key**, select **BrunacciConcreting** only, generate the key with the prefilled Secrets and Actions permissions, and paste it into the setup form. This is separate from the narrower backup key and is used only for setup. It is not saved on the phone. You can revoke it afterward; expiry is prefilled to seven days.
 
-   | Secret | Value |
-   | --- | --- |
-   | `CALENDAR_MAIL_USER` | The Gmail address, e.g. sam@gmail.com |
-   | `CALENDAR_MAIL_PASSWORD` | The Google app password (spaces are stripped automatically) |
-   | `CALENDAR_BACKUP_TOKEN` | A fine-grained GitHub key with **Contents: read and write**, scoped only to private `FrederriceH/BCBackups` |
+If GitHub is slow to start the check, you can close the form and use **Check connection** later. The app also checks the result when reopened. Gmail rejection stays an error; delivery is enabled only after Gmail actually passes its check. No manually named secrets or Run workflow step is required.
 
-   Do not put these values in source code, repository variables, issues, or the public calendar files. The app's ordinary backup key can remain on the phone. No mailbox password is sent to the phone app.
-3. In the phone app, connect the private backup, then **More → Set up Gmail → Enable Gmail calendar → Save calendar setup**. This enables delivery for all future assigned work days. Assigning yourself using the Gmail sender address confirms you quietly without email.
-4. In GitHub → Actions → **Gmail work calendar**, choose **Run workflow**. If GitHub asks to enable Actions, enable them. Successful runs update the private `calendar/status.json`; reopen the app or tap refresh to see the last check. The first run can send invitations for all upcoming assigned days, so review those first.
-5. Test using a contractor email address you control. Add a future day, wait for the email, reply **Accept** on the first line, run the workflow again, then refresh the phone app. Test a moved day and cancellation too before relying on it for work.
+Some managed Google accounts do not allow app passwords; the account administrator must allow them. Google requirements: https://support.google.com/mail/answer/185833 .
 
-No payment, Cloudflare account, Google Cloud project or separate host is required by this implementation. Gmail/ GitHub account limits still apply. App passwords require 2-Step Verification: https://support.google.com/mail/answer/185833 .
+### What setup saves
+
+The app encrypts credentials to GitHub's repository public key before upload and manages these Actions secrets automatically:
+
+| Secret | Value |
+| --- | --- |
+| `CALENDAR_MAIL_USER` | Gmail address |
+| `CALENDAR_MAIL_PASSWORD` | Gmail app password |
+| `CALENDAR_BACKUP_TOKEN` | The already connected private backup key |
+
+No passwords or setup keys are written into source files, job backups or local phone storage. During setup, scheduled delivery is paused while credentials are replaced. If setup fails partway through, use Connect Gmail again to finish it. Existing jobs/photos are preserved.
 
 ## Everyday use
 

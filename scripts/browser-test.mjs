@@ -3,6 +3,8 @@ import {spawn} from 'node:child_process';
 import {mkdir,readFile,writeFile} from 'node:fs/promises';
 import {chromium,webkit} from 'playwright';
 import sharp from 'sharp';
+import sodium from 'libsodium-wrappers';
+await sodium.ready;const setupPair=sodium.crypto_box_keypair();
 async function attachConnection(target){await target.route(/^https:\/\/(tile\.openstreetmap\.org|basemaps\.cartocdn\.com)\//,async route=>{try{const r=await fetch(route.request().url(),{signal:AbortSignal.timeout(12000),headers:{'User-Agent':'BrunacciConcreting/1.0 (+https://github.com/FrederriceH/BrunacciConcreting)','Referer':'https://frederriceh.github.io/BrunacciConcreting/'}});await route.fulfill({status:r.status,contentType:'image/png',headers:{'Access-Control-Allow-Origin':'*'},body:Buffer.from(await r.arrayBuffer())});}catch{await route.abort();}});await target.addInitScript(()=>{const native=window.fetch.bind(window);window.fetch=(input,options)=>{const url=typeof input==='string'?input:input instanceof URL?input.href:input.url;if(/^https:\/\/(photon\.komoot\.io|portal\.spatial\.nsw\.gov\.au|mapsq\.six\.nsw\.gov\.au)\//.test(url))return Promise.resolve(new Response(JSON.stringify(url.includes('Address_Location')?{addressResult:{addresses:[]}}:{features:[]}),{headers:{'Content-Type':'application/json'}}));return native(input,options);};});await target.route('https://portal.spatial.nsw.gov.au/**',route=>route.fulfill({headers:{'Access-Control-Allow-Origin':'*'},json:{features:[]}}));await target.route('https://mapsq.six.nsw.gov.au/**',route=>route.fulfill({headers:{'Access-Control-Allow-Origin':'*'},json:{addressResult:{addresses:[]}}}));await target.route('https://photon.komoot.io/**',route=>route.fulfill({headers:{'Access-Control-Allow-Origin':'*'},json:{features:[]}}));}
 const fixturePNG=await sharp({create:{width:20,height:20,channels:3,background:'#999999'}}).png().toBuffer();
 let server;
@@ -111,10 +113,18 @@ try{
   assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true,'No horizontal overflow');
   
   if(name==='webkit'){await startServer();originOffline=false;}else await context.setOffline(false);
-  const backupFiles=new Map();let revision=0;
+  const backupFiles=new Map(),savedSecrets=new Map();let revision=0;let setupAccess=false,setupOutcome='connected';
   const mockRequest=({url,method,body,headers:requestHeaders={}})=>{
-   const u=new URL(url),isApp=u.pathname.includes('/BrunacciConcreting/'),filePath=decodeURIComponent(u.pathname.split('/contents/')[1]||''),path=isApp?'app:'+filePath:filePath,headers={'Access-Control-Allow-Origin':'*','Access-Control-Allow-Headers':'Authorization, Accept, Content-Type, X-GitHub-Api-Version','Access-Control-Allow-Methods':'GET, PUT, OPTIONS','Content-Type':'application/json'};
+   const u=new URL(url),isApp=u.pathname.includes('/BrunacciConcreting/'),filePath=decodeURIComponent(u.pathname.split('/contents/')[1]||''),path=isApp?'app:'+filePath:filePath,headers={'Access-Control-Allow-Origin':'*','Access-Control-Allow-Headers':'Authorization, Accept, Content-Type, X-GitHub-Api-Version','Access-Control-Allow-Methods':'GET, PUT, POST, OPTIONS','Content-Type':'application/json'};
    if(method==='OPTIONS')return {status:204,headers,body:''};
+   if(u.pathname.includes('/actions/')){
+    if(!setupAccess||requestHeaders.authorization!=='Bearer fixture-setup-only')return {status:403,headers,body:'{}'};
+    if(u.pathname.endsWith('/secrets/public-key'))return {status:200,headers,body:JSON.stringify({key:sodium.to_base64(setupPair.publicKey,sodium.base64_variants.ORIGINAL),key_id:'fixture-key'})};
+    if(u.pathname.includes('/secrets/')&&method==='PUT'){const data=JSON.parse(body);savedSecrets.set(u.pathname.split('/').pop(),data);return {status:201,headers,body:''};}
+    if(u.pathname.endsWith('/dispatches')){const id=JSON.parse(body).inputs?.setup_id;if(id){const value={format:'brunacci-calendar-v1',invitations:[],feeds:[],owner:'sam@gmail.com',checkedAt:new Date().toISOString(),setup:{id,state:setupOutcome,issue:setupOutcome==='error'?'Gmail rejected the app password.':''}};backupFiles.set('calendar/status.json',{sha:String(++revision),content:Buffer.from(JSON.stringify(value)).toString('base64')});}return {status:204,headers,body:''};}
+    return {status:204,headers,body:''};
+   }
+
    if(!filePath)return {status:200,headers,body:JSON.stringify({private:true,default_branch:'main',owner:{login:'Fred'},permissions:{push:true}})};
    if(method==='PUT'){const data=JSON.parse(body),old=backupFiles.get(path);if((old?.sha||undefined)!==(data.sha||undefined))return {status:409,headers,body:'{"message":"Conflict"}'};backupFiles.set(path,{sha:String(++revision),content:data.content});return {status:200,headers,body:'{"ok":true}'};}
    const file=backupFiles.get(path);if(!file)return {status:404,headers,body:'{"message":"Not Found"}'};
@@ -204,7 +214,19 @@ try{
    await page.locator('[data-view="crew"]').click();assert.match(await page.locator('main').innerText(),/Pat Worker/);assert.doesNotMatch(await page.locator('main').innerText(),/Unsaved draft/);
    console.log(name+': automatic update preserved an open form and retained saved data after reload');
   }finally{await writeFile('dist/sw.js',sw);}
-  await page.locator('[data-view="more"]').click();await page.locator('[data-action="calendar-service-setup"]').click();assert.match(await page.locator('#modal').innerText(),/CALENDAR_MAIL_PASSWORD/);assert.equal(await page.locator('[name="key"]').count(),0);await page.locator('[name="enabled"]').check();page.once('dialog',d=>d.accept());await page.getByRole('button',{name:'Save calendar setup',exact:true}).click();await page.locator('#modal').waitFor({state:'hidden'});assert.equal(await page.getByRole('heading',{name:'Google Calendar',exact:true}).count(),0);assert.match(await page.locator('main').innerText(),/Waiting for the first GitHub calendar run/);
+  await page.locator('[data-view="more"]').click();await page.locator('[data-action="calendar-service-setup"]').click();
+  assert.equal(await page.locator('[name="gmailEmail"]').count(),1);assert.equal(await page.locator('[name="enabled"]').count(),0);assert.doesNotMatch(await page.locator('#modal').innerText(),/CALENDAR_MAIL_PASSWORD/);
+  await page.locator('[name="gmailEmail"]').fill('sam@gmail.com');await page.locator('[name="gmailPassword"]').fill('abcd efgh ijkl mnop');
+  await page.getByRole('button',{name:'Connect Gmail',exact:true}).click();await page.locator('.field-error').filter({hasText:'GitHub needs a setup key'}).waitFor();assert.equal(await page.locator('#gmail-key-details').getAttribute('open'),'');assert.equal(savedSecrets.size,0);
+  setupAccess=true;setupOutcome='error';await page.locator('[name="setupToken"]').fill('fixture-setup-only');
+  await page.getByRole('button',{name:'Connect Gmail',exact:true}).click();await page.locator('.field-error').filter({hasText:'Gmail rejected the app password.'}).waitFor();
+  const failedPayload=JSON.parse(Buffer.from(backupFiles.get('backup/state.json').content,'base64').toString());assert.equal(failedPayload.state.settings.main.calendarMode,'off','A rejected Gmail password never enables invitations');
+  setupOutcome='connected';await page.locator('[name="gmailPassword"]').fill('abcd efgh ijkl mnop');
+  await page.getByRole('button',{name:'Connect Gmail',exact:true}).click();await page.locator('#modal').waitFor({state:'hidden'});
+  assert.equal(savedSecrets.size,3);for(const [key,value] of savedSecrets){const plain=sodium.to_string(sodium.crypto_box_seal_open(sodium.from_base64(value.encrypted_value,sodium.base64_variants.ORIGINAL),setupPair.publicKey,setupPair.privateKey));assert.equal(plain,key==='CALENDAR_MAIL_USER'?'sam@gmail.com':key==='CALENDAR_MAIL_PASSWORD'?'abcdefghijklmnop':'test-key');}
+  const phoneBox=await page.evaluate(async()=>{const db=await new Promise(resolve=>{const r=indexedDB.open('brunacci-v1',1);r.onsuccess=()=>resolve(r.result);});return await new Promise(resolve=>{const r=db.transaction('kv').objectStore('kv').get('box');r.onsuccess=()=>resolve(r.result);});});assert.equal(phoneBox.state.settings.main.calendarMode,'github');assert.doesNotMatch(JSON.stringify(phoneBox),/abcdefghijklmnop|fixture-setup-only/);
+  assert.match(await page.locator('main').innerText(),/Gmail checked/);assert.equal(await page.getByRole('heading',{name:'Google Calendar',exact:true}).count(),0);
+  console.log(name+': in-app Gmail setup encrypted all secrets, started its test, confirmed success and retained no mail/setup password');
   assert.deepEqual(errors,[]);
   console.log(name+': offline create/edit/reload, contractors, booking, expenses and photo persistence passed');
   }catch(error){console.error(name+' failed:',await page.locator('body').innerText());await page.screenshot({path:'screenshots/'+name+'-failure.png',fullPage:true});throw error;}finally{await browser.close();}
