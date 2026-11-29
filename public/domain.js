@@ -37,7 +37,7 @@ export function validate(kind,record){
     if(!['excavate','prep','pour','other'].includes(record.type))throw Error('Choose an event type.');
     if(!Array.isArray(record.contractorIds))throw Error('Invalid crew.');
   }
-  for(const field of ['area','depth','volume','bookedVolume','amount','rate','waste','concretePrice','quotePrice']){
+  for(const field of ['area','depth','volume','bookedVolume','amount','rate','waste','concretePrice','quotePrice','truckCount']){
     if(record[field]!==undefined&&record[field]!==''&&(!Number.isFinite(Number(record[field]))||Number(record[field])<0))throw Error('Amounts and dimensions must be positive.');
   }
   return record;
