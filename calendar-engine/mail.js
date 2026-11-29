@@ -9,17 +9,18 @@ export function invitationICS(doc,inv,owner){
  const result=ics.replace('END:VEVENT',[
   'ORGANIZER:mailto:'+clean(owner),
   'ATTENDEE;ROLE=REQ-PARTICIPANT;PARTSTAT=NEEDS-ACTION;RSVP=TRUE:mailto:'+clean(inv.email),
-  'DESCRIPTION:Reply Accept\\, Maybe or Decline to this email.',
+  'DESCRIPTION:To confirm with Brunacci Concreting\\, send an email reply with Accept\\, Maybe or Decline. Your calendar app may not forward its RSVP.',
  ].map(foldLine).join('\r\n')+'\r\nEND:VEVENT');
  return result.replace(/\r\n[ \t]/g,'').trimEnd().split('\r\n').map(foldLine).join('\r\n')+'\r\n';
 }
 export function outgoing(doc,operation,owner){
  const inv=doc.invitations[operation.invitationId],job=doc.jobs[inv.jobId],cancelled=operation.kind==='cancel';
  const subject=(cancelled?'Cancelled':operation.kind==='update'?'Updated work day':'Work request')+': '+clean(job.title)+' [BC:'+inv.token+']';
- const links=['Accept','Maybe','Decline'].map(answer=>'<a href="'+escape('mailto:'+owner+'?subject='+encodeURIComponent('Re: '+subject)+'&body='+encodeURIComponent(answer))+'" style="display:inline-block;padding:10px 16px;margin:4px;border:1px solid #aaa;border-radius:6px;color:#213b30;text-decoration:none">'+answer+'</a>').join(' ');
+ const labels={Accept:'Email acceptance',Maybe:'Email maybe',Decline:'Email decline'};
+ const links=['Accept','Maybe','Decline'].map(answer=>'<a href="'+escape('mailto:'+owner+'?subject='+encodeURIComponent('Re: '+subject)+'&body='+encodeURIComponent(answer))+'" style="display:inline-block;padding:10px 16px;margin:4px;border:1px solid #aaa;border-radius:6px;color:#213b30;text-decoration:none">'+labels[answer]+'</a>').join(' ');
  return {from:{name:'Brunacci Concreting',address:owner},to:inv.email,replyTo:owner,subject,messageId:'<'+inv.token+'.'+operation.kind+'@brunacci.app>',
-  text:(cancelled?'This work day has been cancelled.':'Work day: '+job.title+'\n'+inv.type+' · '+inv.start.replace('T',' ')+' to '+inv.end.replace('T',' '))+'\n'+job.address+'\n\n'+(cancelled?'Your calendar cancellation is attached.':'Please reply with Accept, Maybe or Decline. You can also respond using the attached calendar invitation.'),
-  html:'<p>'+escape(cancelled?'This work day has been cancelled.':'Work day: '+job.title)+'</p><p>'+escape(inv.type+' · '+inv.start.replace('T',' ')+' to '+inv.end.replace('T',' '))+'<br>'+escape(job.address)+'</p>'+(cancelled?'<p>Your calendar cancellation is attached.</p>':'<p>Respond using the calendar invitation, or select a response below and send the prefilled email.</p><p>'+links+'</p>'),
+  text:(cancelled?'This work day has been cancelled.':'Work day: '+job.title+'\n'+inv.type+' · '+inv.start.replace('T',' ')+' to '+inv.end.replace('T',' '))+'\n'+job.address+'\n\n'+(cancelled?'Your calendar cancellation is attached.':'ACTION REQUIRED: Please reply with Accept, Maybe or Decline as the first line, then press Send. Your calendar app may show Yes, No or Maybe buttons that do not send us a response. The attached calendar file is for your diary.'),
+  html:'<p>'+escape(cancelled?'This work day has been cancelled.':'Work day: '+job.title)+'</p><p>'+escape(inv.type+' · '+inv.start.replace('T',' ')+' to '+inv.end.replace('T',' '))+'<br>'+escape(job.address)+'</p>'+(cancelled?'<p>Your calendar cancellation is attached.</p>':'<p><strong>Please confirm directly with Brunacci Concreting.</strong></p><p>Choose one of our email response buttons below, then press <strong>Send</strong> in the email composer. Alternatively, reply to this email with Accept, Maybe or Decline.</p><p>'+links+'</p><p><strong>Note:</strong> Gmail or your calendar app may show its own Yes, No or Maybe buttons. These may update your personal calendar without sending us your response. Use the email response buttons above to make sure we receive it.</p><p>The attached calendar invitation is for your diary.</p>'),
   icalEvent:{method:cancelled?'CANCEL':'REQUEST',filename:'work.ics',content:invitationICS(doc,inv,owner)},disableFileAccess:true,disableUrlAccess:true};
 }
 export const calendarRelay=address=>/^(calendar-notification|calendar-server)@google\.com$/i.test(address||'');

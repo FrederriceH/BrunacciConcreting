@@ -28,7 +28,7 @@ No passwords or setup keys are written into source files, job backups or local p
 ## Everyday use
 
 - Saving or changing a job day backs it up. The next GitHub run sends an invitation/update automatically. Removing a contractor or cancelling/deleting a job/day sends cancellations for requests previously sent.
-- Contractors can respond using their calendar app's invitation response, or reply **Accept**, **Maybe**, or **Decline** as the first line of the email. Replies must come from the assigned email address and refer to the current invitation. Old responses cannot confirm a rescheduled day. Native calendar response behaviour varies by mail/calendar client; plain email replies are the fallback.
+- Contractors should use **Email acceptance**, **Email maybe**, or **Email decline** in the message and press **Send** in the prefilled email composer, or reply **Accept**, **Maybe**, or **Decline** as the first line. Gmail's own calendar RSVP buttons can update a guest's calendar without sending an external organiser a reply. Native iTIP replies are still supported when actually delivered. Replies must come from the assigned email address and refer to the current invitation. Old responses cannot confirm a rescheduled day.
 - Notifications in the app update when it fetches backup/calendar results. This does not add iOS push notification delivery.
 - To share a read-only work calendar, use **More → Share calendar → + Calendar link**, choose the fields under Calendar options, then wait for the calendar workflow and Pages publication. Subscribe to the link from Apple/Google/Outlook. External calendar applications choose their own refresh interval. Removing a link withdraws it from Pages after the next publication but cannot erase previously downloaded copies.
 - **Shared feeds are public:** the application repo is public. Only deliberately shared fields enter those files; private backups, photos, invoices, email addresses and invitation reply tokens stay in BCBackups. Do not include sensitive notes or crew names in a public feed.
@@ -38,7 +38,7 @@ No passwords or setup keys are written into source files, job backups or local p
 
 The schedule requests a run every five minutes, offset from the hour. GitHub can delay or skip scheduled runs, so this is not an immediate dispatch service and is not suitable for urgent work changes. Use Run workflow when needed. GitHub may disable schedules in inactive public repositories after 60 days; re-enable the workflow if this happens. Gmail limits and anti-spam controls apply.
 
-The processor reads recent matching contractor messages in the Gmail Inbox without marking messages read or deleting them. Keep calendar replies in Inbox until processed. Filters that archive replies immediately can prevent detection. A sender address is checked, but ordinary email is not strong identity verification.
+The processor reads recent matching contractor messages in Gmail All Mail (including archived mail), falling back to Inbox if All Mail is unavailable, without marking messages read or deleting them. A sender address is checked, but ordinary email is not strong identity verification.
 
 Mail queue state is saved privately before sending. If SMTP delivery is interrupted after acceptance, the run marks it **uncertain** instead of automatically duplicating the email. Check Gmail Sent mail; do not blindly repeat delivery. Explicit Gmail rejections retry with backoff, at most four attempts. Repeated failure is visible in app status. Changing a work day creates a new version; older replies are ignored.
 
