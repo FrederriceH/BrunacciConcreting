@@ -13,7 +13,14 @@ try{
  for(const [name,engine] of [['chromium',chromium],['webkit',webkit]].filter(([name])=>!process.env.TEST_BROWSER||process.env.TEST_BROWSER===name)){
   const browser=await engine.launch(),context=await browser.newContext({viewport:{width:390,height:844},isMobile:true,hasTouch:true}),page=await context.newPage(),errors=[];
   await attachConnection(context);
-  page.on('pageerror',error=>errors.push(error.message));
+  let originOffline=false;
+  page.on('pageerror',error=>{
+   // WebKit can independently attempt a service-worker update during a cached
+   // navigation. With the origin deliberately stopped, its network diagnostic
+   // is expected; every other page error remains a test failure.
+   if(name==='webkit'&&originOffline&&/^(?:https?:\/\/)?\/?127\.0\.0\.1:4173\/sw\.js due to access control checks\.$/.test(error.message)){console.log('webkit: expected offline service-worker network diagnostic');return;}
+   errors.push(error.message);
+  });
   page.on('console',message=>{if(/^(APP:|FILE:)/.test(message.text()))console.log(name+' '+message.text());});
   page.setDefaultTimeout(15000);page.setDefaultNavigationTimeout(15000);
   try{
@@ -88,7 +95,7 @@ try{
   console.log(name+': switching offline');
   // Playwright WebKit's offline emulation blocks SW responses (microsoft/playwright#42775).
   // Stop the origin for WebKit instead, then prove that fresh navigation uses cached files.
-  if(name==='webkit'){await new Promise(resolve=>{server.once('exit',resolve);server.kill();});await assert.rejects(fetch('http://127.0.0.1:4173/'));}else await context.setOffline(true);
+  if(name==='webkit'){originOffline=true;await new Promise(resolve=>{server.once('exit',resolve);server.kill();});await assert.rejects(fetch('http://127.0.0.1:4173/'));}else await context.setOffline(true);
   await reload();
   await page.locator('[data-view="jobs"]').click();
   await page.getByRole('heading',{name:'Test driveway',exact:true}).waitFor();
@@ -103,7 +110,7 @@ try{
   await page.screenshot({path:'screenshots/'+name+'-offline.png',fullPage:true});
   assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true,'No horizontal overflow');
   
-  if(name==='webkit')await startServer();else await context.setOffline(false);
+  if(name==='webkit'){await startServer();originOffline=false;}else await context.setOffline(false);
   const backupFiles=new Map();let revision=0;
   const mockRequest=({url,method,body,headers:requestHeaders={}})=>{
    const u=new URL(url),isApp=u.pathname.includes('/BrunacciConcreting/'),filePath=decodeURIComponent(u.pathname.split('/contents/')[1]||''),path=isApp?'app:'+filePath:filePath,headers={'Access-Control-Allow-Origin':'*','Access-Control-Allow-Headers':'Authorization, Accept, Content-Type, X-GitHub-Api-Version','Access-Control-Allow-Methods':'GET, PUT, OPTIONS','Content-Type':'application/json'};
