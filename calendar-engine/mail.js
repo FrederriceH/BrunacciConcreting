@@ -1,5 +1,6 @@
 import ICAL from 'ical.js';
 import {calendarICS,foldLine} from '../public/domain.js';
+import {escape} from './core.js';
 const clean=v=>String(v||'').replace(/[\r\n]/g,' ');
 export function invitationICS(doc,inv,owner){
  const event=doc.events[inv.eventId],job=doc.jobs[inv.jobId],cancelled=inv.status==='cancelled';
@@ -15,14 +16,18 @@ export function invitationICS(doc,inv,owner){
 export function outgoing(doc,operation,owner){
  const inv=doc.invitations[operation.invitationId],job=doc.jobs[inv.jobId],cancelled=operation.kind==='cancel';
  const subject=(cancelled?'Cancelled':operation.kind==='update'?'Updated work day':'Work request')+': '+clean(job.title)+' [BC:'+inv.token+']';
+ const links=['Accept','Maybe','Decline'].map(answer=>'<a href="'+escape('mailto:'+owner+'?subject='+encodeURIComponent('Re: '+subject)+'&body='+encodeURIComponent(answer))+'" style="display:inline-block;padding:10px 16px;margin:4px;border:1px solid #aaa;border-radius:6px;color:#213b30;text-decoration:none">'+answer+'</a>').join(' ');
  return {from:{name:'Brunacci Concreting',address:owner},to:inv.email,replyTo:owner,subject,messageId:'<'+inv.token+'.'+operation.kind+'@brunacci.app>',
   text:(cancelled?'This work day has been cancelled.':'Work day: '+job.title+'\n'+inv.type+' · '+inv.start.replace('T',' ')+' to '+inv.end.replace('T',' '))+'\n'+job.address+'\n\n'+(cancelled?'Your calendar cancellation is attached.':'Please reply with Accept, Maybe or Decline. You can also respond using the attached calendar invitation.'),
+  html:'<p>'+escape(cancelled?'This work day has been cancelled.':'Work day: '+job.title)+'</p><p>'+escape(inv.type+' · '+inv.start.replace('T',' ')+' to '+inv.end.replace('T',' '))+'<br>'+escape(job.address)+'</p>'+(cancelled?'<p>Your calendar cancellation is attached.</p>':'<p>Respond using the calendar invitation, or select a response below and send the prefilled email.</p><p>'+links+'</p>'),
   icalEvent:{method:cancelled?'CANCEL':'REQUEST',filename:'work.ics',content:invitationICS(doc,inv,owner)},disableFileAccess:true,disableUrlAccess:true};
 }
+export const calendarRelay=address=>/^(calendar-notification|calendar-server)@google\.com$/i.test(address||'');
+function verifiedRelay(mail,sender){if(!calendarRelay(sender))return false;const h=mail.headers?.get?.('authentication-results');const values=Array.isArray(h)?h:[h];return values.some(v=>typeof v==='string'&&/^mx\.google\.com\s*;/i.test(v.trim())&&/\bdkim=pass\b[^;]*(?:header\.i=@google\.com|header\.d=google\.com)(?=\s|;|$)/i.test(v));}
 const statuses={ACCEPTED:'confirmed',TENTATIVE:'tentative',DECLINED:'declined'};
 export function applyReply(doc,mail,now=new Date().toISOString()){
  const senders=mail.from?.value||[];if(senders.length!==1)return false;
- const sender=senders[0].address?.toLowerCase();let candidate=null,status=null;
+ const sender=senders[0].address?.toLowerCase(),relay=verifiedRelay(mail,sender);let candidate=null,status=null;
  // Native calendar responses must identify both the attendee and current sequence.
  for(const file of mail.attachments||[]){
   if(!/calendar/i.test(file.contentType||'')&&!/\.ics$/i.test(file.filename||''))continue;
@@ -30,13 +35,13 @@ export function applyReply(doc,mail,now=new Date().toISOString()){
    const cal=new ICAL.Component(ICAL.parse(file.content.toString()));if(String(cal.getFirstPropertyValue('method')).toUpperCase()!=='REPLY')continue;
    const e=cal.getFirstSubcomponent('vevent');if(!e)continue;
    const uid=e.getFirstPropertyValue('uid'),seq=Number(e.getFirstPropertyValue('sequence')||0);
-   const inv=Object.values(doc.invitations).find(i=>uid===i.id+'@brunacci.app'&&i.sequence===seq&&i.email.toLowerCase()===sender);
+   const inv=Object.values(doc.invitations).find(i=>uid===i.id+'@brunacci.app'&&i.sequence===seq&&(i.email.toLowerCase()===sender||relay));
    if(!inv)continue;
-   const attendee=e.getAllProperties('attendee').find(a=>String(a.getFirstValue()).replace(/^mailto:/i,'').toLowerCase()===sender);
+   const attendee=e.getAllProperties('attendee').find(a=>String(a.getFirstValue()).replace(/^mailto:/i,'').toLowerCase()===inv.email.toLowerCase());
    const found=statuses[String(attendee?.getParameter('partstat')).toUpperCase()];if(found){candidate=inv;status=found;break;}
   }catch{/* Ignore unrelated or malformed calendar attachments. */}
  }
- if(!candidate){
+ if(!candidate&&!relay){
   const refs=[mail.subject||'',mail.inReplyTo||'',...(Array.isArray(mail.references)?mail.references:[mail.references||''])].join(' ');
   const inv=Object.values(doc.invitations).find(i=>i.email.toLowerCase()===sender&&refs.includes(i.token));
   // Never match words inside the quoted request or forwarded email.

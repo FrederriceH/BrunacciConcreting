@@ -3,7 +3,7 @@ import {ImapFlow} from 'imapflow';
 import {simpleParser} from 'mailparser';
 import {Repository} from './github.js';
 import {project,validateProjection,applyProjection,publicInvitations} from './core.js';
-import {applyReply,deliver,outgoing} from './mail.js';
+import {applyReply,calendarRelay,deliver,outgoing} from './mail.js';
 import {publishFeeds} from './feeds.js';
 import {checkGmail,gmailError} from './setup.mjs';
 const env=process.env,owner=(env.CALENDAR_MAIL_USER||'').trim().toLowerCase(),password=(env.CALENDAR_MAIL_PASSWORD||'').replace(/\s/g,'');
@@ -33,15 +33,16 @@ async function run(){
   const auth={user:owner,pass:password};
   const client=new ImapFlow({host:'imap.gmail.com',port:993,secure:true,auth,logger:false,socketTimeout:30000,connectionTimeout:30000});
   try{
-   stage='inbox';await client.connect();const lock=await client.getMailboxLock('INBOX');
+   stage='inbox';await client.connect();const mailboxes=await client.list();const mailbox=mailboxes.find(m=>m.specialUse==='\\All')?.path||'INBOX';const lock=await client.getMailboxLock(mailbox);
    try{
-    const validity=String(client.mailbox.uidValidity),cursor=doc.inbox?.validity===validity?doc.inbox.uid:0;
+    const validity=String(client.mailbox.uidValidity),cursor=doc.inbox?.mailbox===mailbox&&doc.inbox?.parserVersion===2&&doc.inbox?.validity===validity?doc.inbox.uid:0;
     const since=new Date(Date.now()-30*86400000);
-    const uids=(await client.search({since},{uid:true})).filter(n=>n>cursor).sort((a,b)=>a-b).slice(0,200);
+    const senders=[...new Set(Object.values(doc.invitations).filter(i=>!i.autoConfirmed&&i.sentAt&&i.status!=='cancelled').map(i=>i.email.toLowerCase())),'calendar-notification@google.com','calendar-server@google.com'];
+    const uids=(await client.search({since,or:senders.map(from=>({from}))},{uid:true})).filter(n=>n>cursor).sort((a,b)=>a-b).slice(0,200);
     // Fetch without changing Seen or moving/deleting messages.
     for(const uid of uids){
-     const meta=await client.fetchOne(uid,{size:true,envelope:true},{uid:true});const from=meta?.envelope?.from||[];const known=from.length===1&&Object.values(doc.invitations).some(i=>i.email.toLowerCase()===from[0].address?.toLowerCase());if(known&&meta.size<=2*1024*1024){const message=await client.fetchOne(uid,{source:true},{uid:true});if(message?.source){const parsed=await simpleParser(message.source,{skipHtmlToText:true,skipTextToHtml:true,maxHtmlLengthToParse:0});applyReply(doc,parsed);}}
-     doc.inbox={validity,uid};await save();
+     const meta=await client.fetchOne(uid,{size:true,envelope:true},{uid:true});const from=meta?.envelope?.from||[];const known=from.length===1&&(calendarRelay(from[0].address)||Object.values(doc.invitations).some(i=>!i.autoConfirmed&&i.email.toLowerCase()===from[0].address?.toLowerCase()));if(known&&meta.size<=2*1024*1024){const message=await client.fetchOne(uid,{source:true},{uid:true});if(message?.source){const parsed=await simpleParser(message.source,{skipHtmlToText:true,skipTextToHtml:true,maxHtmlLengthToParse:0});applyReply(doc,parsed);}}
+     doc.inbox={mailbox,parserVersion:2,validity,uid};await save();
     }
    }finally{lock.release();}
   }finally{await client.logout().catch(()=>{});}

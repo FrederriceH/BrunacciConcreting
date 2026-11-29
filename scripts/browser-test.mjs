@@ -229,7 +229,7 @@ try{
   await page.getByRole('button',{name:'Connect Gmail',exact:true}).click();await page.locator('#modal').waitFor({state:'hidden'});
   assert.equal(savedSecrets.size,3);for(const [key,value] of savedSecrets){const plain=sodium.to_string(sodium.crypto_box_seal_open(sodium.from_base64(value.encrypted_value,sodium.base64_variants.ORIGINAL),setupPair.publicKey,setupPair.privateKey));assert.equal(plain,key==='CALENDAR_MAIL_USER'?'sam@gmail.com':key==='CALENDAR_MAIL_PASSWORD'?'abcdefghijklmnop':'test-key');}
   const phoneBox=await page.evaluate(async()=>{const db=await new Promise(resolve=>{const r=indexedDB.open('brunacci-v1',1);r.onsuccess=()=>resolve(r.result);});return await new Promise(resolve=>{const r=db.transaction('kv').objectStore('kv').get('box');r.onsuccess=()=>resolve(r.result);});});assert.equal(phoneBox.state.settings.main.calendarMode,'github');assert.doesNotMatch(JSON.stringify(phoneBox),/abcdefghijklmnop|fixture-setup-only/);
-  assert.match(await page.locator('main').innerText(),/Gmail checked/);assert.equal(await page.getByRole('heading',{name:'Google Calendar',exact:true}).count(),0);
+  await page.locator('[data-view="more"]').click();await page.getByText(/Gmail checked/).waitFor();assert.match(await page.locator('main').innerText(),/Gmail checked/);assert.equal(await page.getByRole('heading',{name:'Google Calendar',exact:true}).count(),0);
   console.log(name+': in-app Gmail setup encrypted all secrets, started its test, confirmed success and retained no mail/setup password');
   assert.deepEqual(errors,[]);
   console.log(name+': offline create/edit/reload, contractors, booking, expenses and photo persistence passed');
