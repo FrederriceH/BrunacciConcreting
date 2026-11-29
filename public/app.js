@@ -105,7 +105,7 @@ function changeMonth(delta){
  const reduced=matchMedia('(prefers-reduced-motion: reduce)').matches,offset=swipeOffset,width=current.getBoundingClientRect().width;swipeOffset=0;previous.style.transform='none';current.style.transform='none';
  const options={duration:reduced?120:220,easing:'cubic-bezier(.22,.61,.36,1)',fill:'both'};
  const outgoing=previous.animate(reduced?[{opacity:1},{opacity:0}]:[{transform:'translateX('+offset+'px)'},{transform:'translateX('+(-delta*width)+'px)'}],options),incoming=current.animate(reduced?[{opacity:0},{opacity:1}]:[{transform:'translateX('+(delta*width+offset)+'px)'},{transform:'translateX(0)'}],options);
- Promise.allSettled([outgoing.finished,incoming.finished]).then(()=>{previous.remove();incoming.cancel();monthAnimating=false;if(pendingRender){pendingRender=false;render();}});
+ Promise.allSettled([outgoing.finished,incoming.finished]).then(()=>{previous.remove();incoming.cancel();monthAnimating=false;suppressDayClickUntil=0;if(pendingRender){pendingRender=false;render();}});
 
 }
 function calendarPage(){
