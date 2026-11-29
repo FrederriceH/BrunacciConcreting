@@ -227,7 +227,7 @@ async function deliver(env) {
       const ics = requestICS(doc, inv, url, env.OWNER_EMAIL), bytes = new TextEncoder().encode(ics);
       let encoded = "";
       for (const b of bytes) encoded += String.fromCharCode(b);
-      const response = await (env.EMAIL_FETCH || fetch)("https://api.resend.com/emails", { method: "POST", signal: AbortSignal.timeout(2e4), headers: { Authorization: "Bearer " + env.RESEND_API_KEY, "Content-Type": "application/json", "Idempotency-Key": "brunacci-" + await hash(item.id) }, body: JSON.stringify({ from: env.MAIL_FROM, to: [inv.email], reply_to: env.OWNER_EMAIL, subject: label + " \xB7 " + job.title, text, html: "<h2>" + escape(label + " \xB7 " + job.title) + "</h2><p>" + escape(event.start.replace("T", " ") + " \u2013 " + event.end.replace("T", " ") + " (Sydney time)") + "</p><p>" + escape(job.address) + "</p>" + (item.kind === "cancel" ? "<p>This day has been cancelled.</p>" : '<p><a href="' + escape(reply) + '">Accept, Maybe or Decline</a></p><p>Use this link to send your response to Brunacci.</p>'), attachments: [{ filename: "work.ics", content: btoa(encoded), content_type: "text/calendar; method=" + (item.kind === "cancel" ? "CANCEL" : "PUBLISH") }] }) });
+      const response = await (env.EMAIL_FETCH || fetch)("https://api.resend.com/emails", { method: "POST", signal: AbortSignal.timeout(2e4), headers: { Authorization: "Bearer " + env.RESEND_API_KEY, "Content-Type": "application/json", "Idempotency-Key": "brunacci-" + await hash(item.id + ":" + (item.retryGeneration || 0)) }, body: JSON.stringify({ from: env.MAIL_FROM, to: [inv.email], reply_to: env.OWNER_EMAIL, subject: label + " \xB7 " + job.title, text, html: "<h2>" + escape(label + " \xB7 " + job.title) + "</h2><p>" + escape(event.start.replace("T", " ") + " \u2013 " + event.end.replace("T", " ") + " (Sydney time)") + "</p><p>" + escape(job.address) + "</p>" + (item.kind === "cancel" ? "<p>This day has been cancelled.</p>" : '<p><a href="' + escape(reply) + '">Accept, Maybe or Decline</a></p><p>Use this link to send your response to Brunacci.</p>'), attachments: [{ filename: "work.ics", content: btoa(encoded), content_type: "text/calendar; method=" + (item.kind === "cancel" ? "CANCEL" : "PUBLISH") }] }) });
       if (!response.ok) throw Error("Email provider returned " + response.status);
     } catch (error) {
       failure = error.message;
@@ -264,6 +264,30 @@ async function route(request, env, ctx) {
     if (path === "/api/status" && request.method === "GET") {
       const { doc } = await load(env);
       return json({ ok: true, emailReady: ready(env), pending: Object.values(doc.mail).filter((m) => m.state === "pending").length, failed: Object.values(doc.mail).filter((m) => m.state === "failed").length });
+    }
+    if (path === "/api/retry" && request.method === "POST") {
+      const result = await change(env, (doc) => {
+        let count = 0;
+        for (const m of Object.values(doc.mail)) {
+          if (m.state !== "failed") continue;
+          const inv = doc.invitations[m.invitationId];
+          if (!inv || inv.sequence !== m.sequence) {
+            m.state = "superseded";
+            continue;
+          }
+          m.state = "pending";
+          m.retryGeneration = (m.retryGeneration || 0) + 1;
+          m.attempts = 0;
+          m.createdAt = (/* @__PURE__ */ new Date()).toISOString();
+          m.nextAttempt = 0;
+          m.leaseUntil = 0;
+          count++;
+        }
+        return count;
+      });
+      ctx.waitUntil(deliver(env).catch(() => {
+      }));
+      return json({ queued: result.value });
     }
     if (path === "/api/sync" && request.method === "POST") {
       const text = await request.text();
@@ -322,7 +346,7 @@ var worker_default = {
     else try {
       response = await route(request, { ...env }, ctx);
     } catch (error) {
-      response = json({ error: error.status === 409 ? error.message : "Calendar request could not complete. Check setup and try again." }, error.status || 400);
+      response = json({ error: error.status ? error.message : "Calendar request could not complete. Check setup and try again." }, error.status || 400);
     }
     response = new Response(response.body, response);
     if (allowed) {

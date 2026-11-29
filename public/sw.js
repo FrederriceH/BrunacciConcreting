@@ -1,4 +1,4 @@
-const CACHE='brunacci-shell-v25';
+const CACHE='brunacci-shell-v26';
 const CORE=['./','./index.html','./app.js','./calendar-service.js','./updates.js','./domain.js','./connection.js','./addresses.js','./github-store.js','./google-calendar.js','./style.css','./manifest.webmanifest','./config.json','./assets/icon-192.png','./assets/icon-512.png','./assets/logo.png','./assets/leaflet.js','./assets/leaflet.css','./assets/images/marker-icon.png','./assets/images/marker-icon-2x.png','./assets/images/marker-shadow.png'];
 self.addEventListener('install',e=>{e.waitUntil((async()=>{
  const cache=await caches.open(CACHE);

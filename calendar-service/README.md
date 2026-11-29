@@ -43,7 +43,7 @@ The owner API uses a separate random bearer key. Response/subscription URLs are 
 
 D1 writes use compare-and-swap with retries, including responses and the email queue. Missing records never erase server data. Older timestamps cannot overwrite newer records; conflicting same-timestamp edits are rejected. Database recovery is available through Cloudflare D1 Time Travel; protect the Cloudflare account and retain the GitHub job backup too.
 
-Mail delivery uses persistent leases, bounded retries/backoff and Resend idempotency keys. After five failures or twenty hours it reports failure instead of claiming successful delivery. Fix the sender/provider configuration and inspect the queue before retrying failed mail. Do not promise exactly-once email delivery across arbitrary provider outages.
+Mail delivery uses persistent leases, bounded retries/backoff and Resend idempotency keys. After five failures or twenty hours it reports failure instead of claiming successful delivery. Fix the sender/provider configuration, then use More → Brunacci Calendar → Retry failed emails. This explicit retry may resend an email if its previous delivery result was uncertain. Do not promise exactly-once email delivery across arbitrary provider outages.
 
 ## CLI deployment alternative
 
