@@ -111,6 +111,10 @@ try{
   await page.waitForFunction(()=>document.querySelector('[data-file]')?.naturalWidth>0,undefined,{timeout:15000});
   await page.screenshot({path:'screenshots/'+name+'-offline.png',fullPage:true});
   assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true,'No horizontal overflow');
+  await page.locator('[data-view="calendar"]').click();
+  const layout=await page.evaluate(async()=>{const main=document.querySelector('.workspace'),nav=document.querySelector('.nav'),before=nav.getBoundingClientRect().top;const spacer=document.createElement('div');spacer.style.height='900px';main.append(spacer);main.scrollTop=main.scrollHeight;await new Promise(r=>requestAnimationFrame(r));const after=nav.getBoundingClientRect().top,scroll=main.scrollTop,reachable=spacer.getBoundingClientRect().bottom<=nav.getBoundingClientRect().top+1;spacer.remove();main.scrollTop=0;return {before,after,scroll,reachable};});
+  assert.ok(layout.scroll>0,'Calendar workspace scrolls');assert.ok(Math.abs(layout.before-layout.after)<2,'Bottom navigation stays anchored');assert.ok(layout.reachable,'Last schedule content remains above navigation');
+
   
   if(name==='webkit'){await startServer();originOffline=false;}else await context.setOffline(false);
   const backupFiles=new Map(),savedSecrets=new Map();let revision=0;let setupAccess=false,setupOutcome='connected';

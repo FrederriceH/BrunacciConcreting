@@ -4,7 +4,7 @@ import {APP_VERSION,manageUpdates} from './updates.js';
 import {GitHubBackup} from './github-store.js';
 import {BACKUP_REPOSITORY,APP_REPOSITORY,queueMissingRecords,retireOldConnection} from './connection.js';
 import {AddressSearch,strongAddress} from './addresses.js';
-import {emptyState,live,DEFAULT_SETTINGS,estimateVolume,validate,queueChange,integrateSync,calendarICS,invitationStatus,jobRemovalChanges,jobCosts,jobPoint,notifyResponse} from './domain.js';
+import {emptyState,live,DEFAULT_SETTINGS,estimateVolume,validate,queueChange,integrateSync,calendarICS,invitationStatus,jobRemovalChanges,jobCosts,jobPoint,notifyResponse,localUTC} from './domain.js';
 const $=s=>document.querySelector(s),app=$('#app'),modal=$('#modal');
 const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const uid=()=>crypto.randomUUID(),money=n=>new Intl.NumberFormat('en-AU',{style:'currency',currency:'AUD'}).format(Number(n)||0);
@@ -61,16 +61,35 @@ function header(title,subtitle,action,label){return '<div class="page-heading"><
 function empty(title,action,label){return '<div class="card empty"><h2>'+title+'</h2>'+(action?'<button data-action="'+action+'">'+label+'</button>':'')+'</div>';}
 function syncLabel(){if(!navigator.onLine)return 'Offline · '+countPending()+' pending';if(syncing)return 'Syncing…';if(syncError)return 'Sync needs attention';if(githubCalendar()&&calendarError)return 'Calendar needs attention';if(!box.github)return 'On this phone';return countPending()?countPending()+' pending':'Backed up';}
 function nav(){return '<nav class="nav" aria-label="Main">'+Object.entries({calendar:'Calendar',jobs:'Jobs',crew:'Contractors',gallery:'Photos',more:'More'}).map(([id,label])=>'<button data-view="'+id+'" class="'+((view===id||(id==='jobs'&&view==='job')||(id==='more'&&view==='map'))?'active':'')+'"><svg viewBox="0 0 24 24" aria-hidden="true">'+icons[id]+'</svg>'+label+'</button>').join('')+'</nav>';}
+let lastRenderKey='';
 function render(){
  if(monthAnimating||swipeStart&&swipeOffset){pendingRender=true;return;}
  if(!box)return;
- if(!box.usingLocal&&!box.email){app.innerHTML='<main class="welcome"><img src="./assets/logo.png" alt="Brunacci Concreting"><h1>Brunacci Concreting</h1><div class="card"><button class="full" data-action="login">Connect backup</button><button class="ghost full" style="margin-top:12px" data-action="start-local">Use on this phone</button></div></main>';return;}
+ if(!box.usingLocal&&!box.email){app.classList.remove('app-shell');lastRenderKey='';app.innerHTML='<main class="welcome"><img src="./assets/logo.png" alt="Brunacci Concreting"><h1>Brunacci Concreting</h1><div class="card"><button class="full" data-action="login">Connect backup</button><button class="ghost full" style="margin-top:12px" data-action="start-local">Use on this phone</button></div></main>';return;}
+ const key=[view,view==='job'?jobId:'',view==='job'?jobTab:''].join(':');
+ const oldScroll=key===lastRenderKey?app.querySelector('.workspace')?.scrollTop||0:0;lastRenderKey=key;app.classList.add('app-shell');
  const pages={calendar:calendarPage,jobs:jobsPage,crew:crewPage,gallery:galleryPage,job:jobPage,more:morePage,map:mapPage,notifications:notificationsPage};
  app.innerHTML='<header class="topbar"><div class="brand"><img src="./assets/logo.png" alt="Brunacci Concreting"></div><div class="top-actions"><span class="sync-status '+(syncError||!navigator.onLine?'warn':'')+'">'+esc(syncLabel())+'</span><button class="top-icon" data-action="refresh" aria-label="Refresh" title="Refresh" '+(syncing?'disabled':'')+'>'+headerIcon('refresh')+'</button><button class="top-icon" data-view="notifications" aria-label="Notifications" title="Notifications">'+headerIcon('bell')+(unreadCount()?'<span class="notification-count">'+Math.min(unreadCount(),99)+'</span>':'')+'</button></div></header><main class="workspace">'+(box.conflicts.length?'<div class="notice"><button class="secondary" data-action="conflicts">'+box.conflicts.length+' conflicting edit(s) · Review</button></div>':'')+(pages[view]||jobsPage)()+'</main>'+nav();
+ const workspace=app.querySelector('.workspace');if(workspace)workspace.scrollTop=oldScroll;
  for(const image of app.querySelectorAll('.brand img,.welcome img'))image.onerror=()=>{image.style.display='none';image.parentElement.append('Brunacci Concreting');};
  if(view==='gallery'||view==='job'&&['photos','invoices'].includes(jobTab))void loadThumbnails();
  if(view==='map'){setTimeout(makeMap,0);if(!resolveAddresses.running)void resolveAddresses();}
 }
+function calendarWaiting(){
+ if(!githubCalendar())return 0;
+ const result=box.calendarStatus?.invitations||[],now=new Date().toISOString();let waiting=0;
+ for(const e of live(box.state,'events')){
+  const job=box.state.jobs[e.jobId];if(!job||job.deleted||['cancelled','rejected'].includes(job.status))continue;
+  try{if(localUTC(e.end)<now)continue;}catch{continue;}
+  for(const id of new Set(e.contractorIds||[])){
+   const person=box.state.contractors[id];if(!person||person.deleted||!person.email)continue;
+   const sent=result.find(i=>i.eventId===e.id&&i.contractorId===id&&i.start===e.start&&i.end===e.end&&i.type===e.type&&String(i.personEmail||'').toLowerCase()===person.email.toLowerCase()&&i.status!=='cancelled');
+   if(!sent||!['sent','self','failed','uncertain'].includes(sent.delivery))waiting++;
+  }
+ }
+ return waiting;
+}
+function calendarQueueLabel(){const n=calendarWaiting();return n?n+' contractor assignment'+(n===1?'':'s')+' waiting for the Gmail delivery run. GitHub runs periodically, even with the app closed.':'';}
 function unreadCount(){return (box.notifications||[]).filter(n=>!n.read).length;}
 function collectNotifications(b){
  b.responseSeen||={};b.notifications||=[];
@@ -225,7 +244,7 @@ async function makeMap(){
 }
 function morePage(){
  const status=box.calendarStatus,ready=githubCalendar();
- return header('More','')+'<div class="card"><h2>Work calendar</h2><p class="muted">'+(box.gmailSetupPending?'Gmail connection check pending':ready?(status?.checkedAt?'Gmail checked '+new Date(status.checkedAt).toLocaleString('en-AU'):'Waiting for the first GitHub calendar run'):'Gmail invitations · GitHub hosting')+'</p><div class="actions"><button data-action="calendar-service-setup">'+(ready?'Calendar setup':'Set up Gmail')+'</button><button class="secondary" data-action="feeds">Share calendar</button><button class="ghost" data-action="calendar-settings">Options</button></div>'+(calendarError?'<p class="field-error">'+esc(calendarError)+'</p>'+((status?.invitations||[]).some(i=>['uncertain','failed'].includes(i.delivery))?'<button class="ghost" data-action="retry-calendar-mail">Review and retry emails</button>':''):'')+'</div><div class="card"><div class="settings-row"><div><h2>Backup</h2><small>'+esc(box.lastSync?'Saved '+new Date(box.lastSync).toLocaleString('en-AU'):'On this phone')+'</small></div><button data-action="'+(box.github?'sync':'login')+'">'+(box.github?'Sync now':'Connect backup')+'</button></div>'+(syncError?'<p class="field-error">'+esc(syncError)+'</p>':'')+'</div><div class="card"><button class="secondary full" data-view="map">Job map</button><details style="margin-top:20px"><summary>Other options</summary><p class="muted" style="margin-top:12px">Version '+APP_VERSION+'</p><div class="actions"><button class="ghost" data-action="export">Export backup</button><button class="ghost" data-action="import">Import backup</button><button class="ghost" data-action="export-calendar">Download calendar</button><button class="ghost" data-action="storage">Phone storage</button><button class="ghost" data-action="install">Add to Home Screen</button>'+(box.github?'<button class="ghost" data-action="login">Change backup key</button><button class="danger" data-action="logout">Sign out</button>':'')+'</div></details></div>';
+ return header('More','')+'<div class="card"><h2>Work calendar</h2><p class="muted">'+(box.gmailSetupPending?'Gmail connection check pending':ready?(status?.checkedAt?'Gmail checked '+new Date(status.checkedAt).toLocaleString('en-AU'):'Waiting for the first GitHub calendar run'):'Gmail invitations · GitHub hosting')+'</p>'+(calendarWaiting()?'<p class="notice calendar-queue">'+esc(calendarQueueLabel())+'</p>':'')+'<div class="actions"><button data-action="calendar-service-setup">'+(ready?'Calendar setup':'Set up Gmail')+'</button><button class="secondary" data-action="feeds">Share calendar</button><button class="ghost" data-action="calendar-settings">Options</button></div>'+(calendarError?'<p class="field-error">'+esc(calendarError)+'</p>'+((status?.invitations||[]).some(i=>['uncertain','failed'].includes(i.delivery))?'<button class="ghost" data-action="retry-calendar-mail">Review and retry emails</button>':''):'')+'</div><div class="card"><div class="settings-row"><div><h2>Backup</h2><small>'+esc(box.lastSync?'Saved '+new Date(box.lastSync).toLocaleString('en-AU'):'On this phone')+'</small></div><button data-action="'+(box.github?'sync':'login')+'">'+(box.github?'Sync now':'Connect backup')+'</button></div>'+(syncError?'<p class="field-error">'+esc(syncError)+'</p>':'')+'</div><div class="card"><button class="secondary full" data-view="map">Job map</button><details style="margin-top:20px"><summary>Other options</summary><p class="muted" style="margin-top:12px">Version '+APP_VERSION+'</p><div class="actions"><button class="ghost" data-action="export">Export backup</button><button class="ghost" data-action="import">Import backup</button><button class="ghost" data-action="export-calendar">Download calendar</button><button class="ghost" data-action="storage">Phone storage</button><button class="ghost" data-action="install">Add to Home Screen</button>'+(box.github?'<button class="ghost" data-action="login">Change backup key</button><button class="danger" data-action="logout">Sign out</button>':'')+'</div></details></div>';
 }
 function jobForm(id){
  const j=box.state.jobs[id]||{id:uid(),title:'',status:'planned',waste:10};
@@ -532,13 +551,13 @@ async function action(name,el){
  if(name==='login')return loginForm();
  if(name==='clear-notifications'){if(confirm('Clear all notifications?')){await updateBox(b=>b.notifications=[]);render();}return;}
  if(name==='read-notifications'){await updateBox(b=>{for(const n of b.notifications||[])n.read=true;});render();return;}
- if(name==='refresh'){if(!navigator.onLine){toast('Offline · changes saved on this phone.');return;}await checkServer();await sync();if(syncError||calendarError)toast(syncError||calendarError);else toast('Refreshed.');return;}
+ if(name==='refresh'){if(!navigator.onLine){toast('Offline · changes saved on this phone.');return;}await checkServer();await sync();if(syncError||calendarError)toast(syncError||calendarError);else toast(calendarWaiting()?'Refreshed · invitations waiting for delivery.':'Refreshed.');return;}
  if(name==='sync'){
   if(!box.github)return loginForm();
   await checkServer();await sync();
   if(syncError){dialog('Sync','<p>'+esc(syncError)+'</p>'+(/backup|access|key/i.test(syncError)?'<button data-action="login">Reconnect backup</button>':''));}
   else if(!navigator.onLine)toast('Offline. Changes are saved on this phone.');
-  else if(calendarError)toast(calendarError);else toast(countPending()?'Changes still pending.':'Synced.');
+  else if(calendarError)toast(calendarError);else toast(countPending()?'Changes still pending.':calendarWaiting()?'Saved · invitations waiting for delivery.':'Synced.');
   return;
  }
  if(name==='add-file')return chooseFiles(el.dataset.category);

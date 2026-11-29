@@ -1,6 +1,9 @@
 name: Gmail work calendar
 run-name: ${{ inputs.setup_id && format('Check Gmail {0}', inputs.setup_id) || 'Process work calendar' }}
 on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/calendar.yml', 'calendar-engine/**']
   schedule:
     - cron: '3-58/5 * * * *'
   workflow_dispatch:
