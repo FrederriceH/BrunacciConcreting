@@ -35,8 +35,20 @@ async function read(store,key){return new Promise((resolve,reject)=>{const r=db.
 let storageWrites=0,fileOperations=0;
 async function write(store,key,value){storageWrites++;try{return await writeStored(store,key,value);}finally{storageWrites--;}}
 async function writeStored(store,key,value){if(store==='blobs'&&value instanceof Blob)value={bytes:await value.arrayBuffer(),type:value.type};return new Promise((resolve,reject)=>{const tx=db.transaction(store,'readwrite');tx.objectStore(store).put(value,key);tx.oncomplete=resolve;tx.onerror=()=>reject(tx.error);tx.onabort=()=>reject(tx.error||Error('Storage is full. Export a backup.'));});}
-async function locked(fn){return navigator.locks?navigator.locks.request('brunacci-data',fn):fn();}
-async function updateBox(fn){return locked(async()=>{const fresh=await read('kv','box');if(fresh)box=fresh;await fn(box);await write('kv','box',box);});}
+function updateBox(change){
+ storageWrites++;
+ return new Promise((resolve,reject)=>{
+  const transaction=db.transaction('kv','readwrite'),store=transaction.objectStore('kv');
+  const request=store.get('box');
+  let next,error;
+  request.onsuccess=()=>{
+   try{next=request.result||structuredClone(box);change(next);store.put(next,'box');}
+   catch(failure){error=failure;transaction.abort();}
+  };
+  transaction.oncomplete=()=>{box=next;resolve();};
+  transaction.onabort=()=>reject(error||transaction.error||Error('Could not save on this phone.'));
+ }).finally(()=>{storageWrites--;});
+}
 async function save(kind,record){
  validate(kind,record);await updateBox(b=>{const old=b.state[kind]?.[record.id];record={...record,version:old?.version||0,updatedAt:new Date().toISOString()};b.pending=queueChange(b.pending,kind,record,old);b.state[kind][record.id]=record;});
  render();void sync();if(kind==='jobs'&&record.addressPending)void resolveAddresses();
@@ -164,7 +176,8 @@ function inviteIndex(){
  for(const invitation of invitationRecords(box)){
   const key=invitation.eventId+':'+invitation.contractorId;
   const previous=index.get(key);
-  if(!previous||previous.status==='cancelled'&&invitation.status!=='cancelled'||previous.status!=='cancelled'&&invitation.status!=='cancelled'&&String(invitation.createdAt||'')>=String(previous.createdAt||''))index.set(key,invitation);
+  if(previous&&invitation.status==='cancelled'&&previous.status!=='cancelled')continue;
+  if(!previous||previous.status==='cancelled'||String(invitation.createdAt||'')>=String(previous.createdAt||''))index.set(key,invitation);
  }
  return index;
 }
@@ -425,9 +438,47 @@ function eventForm(id){
  onForm(data=>save('events',{...e,...Object.fromEntries(data),contractorIds:data.getAll('contractorIds')}));
 }
 function bulkDays(){
- const events=live(box.state,'events').filter(e=>e.jobId===jobId).sort((a,b)=>a.start.localeCompare(b.start));
- dialog('Edit booked days','<form>'+events.map(e=>check(dateLabel(e.start.slice(0,10))+' · '+e.type,'eventIds',false,e.id)).join('')+selectField('Change','operation','move',[['move','Move dates'],['type','Change work type'],['cancel','Cancel days']])+field('Move by days · negative moves earlier','offset','0','number','step="1"')+selectField('Work type','workType','prep',[['excavate','Excavate'],['prep','Prep'],['pour','Pour']])+formEnd('Apply changes'));
- onForm(async data=>{const ids=data.getAll('eventIds');if(!ids.length)throw Error('Select at least one day.');const op=data.get('operation'),offset=Number(data.get('offset'));if(!Number.isInteger(offset))throw Error('Enter whole days.');if(!confirm('Update '+ids.length+' booked days?'))throw Error('No changes applied.');const shift=v=>{const d=new Date(v.slice(0,10)+'T12:00:00Z');d.setUTCDate(d.getUTCDate()+offset);return d.toISOString().slice(0,10)+v.slice(10);};const records=ids.map(id=>{const e=box.state.events[id];return {...e,...(op==='cancel'?{deleted:true}:op==='type'?{type:data.get('workType')}:{start:shift(e.start),end:shift(e.end)}),updatedAt:new Date().toISOString()};});for(const r of records)validate('events',r);await updateBox(b=>{for(const r of records){b.pending=queueChange(b.pending,'events',r,b.state.events[r.id]);b.state.events[r.id]=r;}});render();void sync();});
+ const target=jobId,events=live(box.state,'events').filter(event=>event.jobId===target).sort((a,b)=>a.start.localeCompare(b.start));
+ dialog('Edit scheduled days','<form>'+
+  events.map(event=>check(dateLabel(event.start.slice(0,10))+' · '+(WORK_OPTIONS.find(([value])=>value===event.type)?.[1]||'Work'),'eventIds',false,event.id)).join('')+
+  selectField('Change','operation','move',[['move','Move dates'],['type','Change work type'],['crew','Change contractors'],['cancel','Cancel days']])+
+  '<section data-bulk="move">'+field('Move by days','offset','1','number','step="1" required')+'<small>Enter a negative number to move earlier.</small></section>'+
+  '<section data-bulk="type">'+selectField('Work type','workType','prep',WORK_OPTIONS)+'</section>'+
+  '<section data-bulk="crew"><p>Select the crew for all checked days.</p>'+live(box.state,'contractors').map(person=>check(person.name,'contractorIds',false,person.id)).join('')+'</section>'+
+  formEnd('Apply changes'));
+ const form=modal.querySelector('form');
+ const update=()=>{
+  for(const section of form.querySelectorAll('[data-bulk]')){
+   section.hidden=section.dataset.bulk!==form.elements.operation.value;
+   for(const input of section.querySelectorAll('input,select'))input.disabled=section.hidden;
+  }
+ };
+ form.elements.operation.onchange=update;update();
+ onForm(async data=>{
+  const ids=data.getAll('eventIds'),operation=data.get('operation'),offset=Number(data.get('offset'));
+  if(!ids.length)throw Error('Select at least one day.');
+  if(operation==='move'&&(!Number.isInteger(offset)||offset===0))throw Error('Enter a whole number of days to move.');
+  if(operation==='cancel'&&!confirm('Cancel '+ids.length+(ids.length===1?' scheduled day?':' scheduled days?')))return false;
+  const shift=value=>{
+   const date=new Date(value.slice(0,10)+'T12:00:00Z');
+   date.setUTCDate(date.getUTCDate()+offset);
+   return date.toISOString().slice(0,10)+value.slice(10);
+  };
+  await updateBox(b=>{
+   for(const id of ids){
+    const previous=b.state.events[id];
+    if(!previous||previous.deleted||previous.jobId!==target)throw Error('A selected day has changed. Reopen this list and try again.');
+    const record={...previous,updatedAt:new Date().toISOString()};
+    if(operation==='move'){record.start=shift(previous.start);record.end=shift(previous.end);}
+    if(operation==='type')record.type=data.get('workType');
+    if(operation==='crew')record.contractorIds=data.getAll('contractorIds');
+    if(operation==='cancel')record.deleted=true;
+    validate('events',record);
+    b.pending=queueChange(b.pending,'events',record,previous);b.state.events[id]=record;
+   }
+  });
+  render();void sync();
+ });
 }
 function expenseForm(id){
  const e=box.state.expenses[id]||{id:uid(),jobId,date:today(),category:'Labour',title:''},targetJob=e.jobId;let drafts=[];

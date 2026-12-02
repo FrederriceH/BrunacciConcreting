@@ -214,7 +214,7 @@ try{
   page.once('dialog',d=>d.dismiss());await page.getByText('Manage job',{exact:true}).click();await page.getByRole('button',{name:'Cancel job',exact:true}).click();await page.getByRole('heading',{name:'Edit job',exact:true}).waitFor();
   page.once('dialog',d=>d.accept());await page.getByRole('button',{name:'Cancel job',exact:true}).click();await page.locator('#modal').waitFor({state:'hidden'});
   await page.locator('.subnav [data-tab="bookings"]').click();assert.equal(await page.locator('.event-row').count(),0);
-  await page.locator('[data-action="edit-job-current"]').click();page.once('dialog',d=>d.accept());await page.getByText('Manage job',{exact:true}).click();await page.getByRole('button',{name:'Delete job',exact:true}).click();await page.locator('#modal').waitFor({state:'hidden'});await page.getByRole('heading',{name:'No jobs yet',exact:true}).waitFor();
+  await page.locator('[data-action="edit-job-current"]').click();page.once('dialog',d=>d.accept());await page.getByText('Manage job',{exact:true}).click();await page.getByRole('button',{name:'Delete job',exact:true}).click();await page.locator('#modal').waitFor({state:'hidden'});await page.getByRole('heading',{name:'No active jobs',exact:true}).waitFor();
 
   // Install an actual new worker while a form is open: retain the draft, reload on close.
   const sw=await readFile('dist/sw.js','utf8');
