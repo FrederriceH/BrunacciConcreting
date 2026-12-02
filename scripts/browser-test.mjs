@@ -56,6 +56,8 @@ try{
   await page.locator('[name="contractorIds"]').check();
   await page.getByRole('button',{name:'Save days',exact:true}).click();await page.locator('#modal').waitFor({state:'hidden'});
   assert.match(await page.locator('main').innerText(),/Pat Worker/);
+  assert.equal(await page.locator('.subnav [data-tab="bookings"]').getAttribute('aria-pressed'),'true','Saving a job’s day keeps the Days tab open');
+  await page.locator('.nav [data-view="calendar"]').click();
   // Select dates directly in the month calendar, across a month boundary.
   // Multi-day selection is enabled by default.
   const firstDate=await page.locator('.day:not(.dim)').first().getAttribute('data-day');
