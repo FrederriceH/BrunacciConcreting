@@ -21,9 +21,15 @@ export class GmailSetup {
   await this.call('/actions/workflows/calendar.yml/disable','PUT');
   onProgress('Saving Gmail securely…');
   const secrets={CALENDAR_MAIL_USER:credentials.email,CALENDAR_MAIL_PASSWORD:credentials.password,CALENDAR_BACKUP_TOKEN:backupToken};
-  for(const [name,value] of Object.entries(secrets)){
-   const encrypted_value=await this.seal(value,key.key);
-   await this.call('/actions/secrets/'+name,'PUT',{encrypted_value,key_id:key.key_id});
+  try{
+   for(const [name,value] of Object.entries(secrets)){
+    const encrypted_value=await this.seal(value,key.key);
+    await this.call('/actions/secrets/'+name,'PUT',{encrypted_value,key_id:key.key_id});
+   }
+  }catch(error){
+   // Delivery stays paused in the backed-up settings during a failed setup.
+   await this.call('/actions/workflows/calendar.yml/enable','PUT').catch(()=>{});
+   throw error;
   }
   await this.call('/actions/workflows/calendar.yml/enable','PUT');
   onProgress('Starting Gmail connection test…');

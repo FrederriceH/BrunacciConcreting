@@ -1,4 +1,4 @@
-import {calendarICS,localUTC,foldLine} from '../public/domain.js';
+import {calendarICS,localUTC,jobStatus} from '../public/domain.js';
 export const token=()=>Array.from(crypto.getRandomValues(new Uint8Array(32)),n=>n.toString(16).padStart(2,'0')).join('');
 export const hash=async text=>Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(text))),n=>n.toString(16).padStart(2,'0')).join('');
 export const escape=text=>String(text??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -22,8 +22,14 @@ export function validateProjection(input){
  for(const j of Object.values(input.jobs))if(typeof j.title!=='string'||j.title.length>180||typeof j.address!=='string'||j.address.length>1000)throw Error('Invalid job.');
  return project(input);
 }
-export const signature=(e,p,j)=>JSON.stringify([e.start,e.end,e.type,e.jobId,p.email.toLowerCase(),j?.title,j?.address]);
-export function active(doc,e,p){const j=doc.jobs[e?.jobId];return !!(e&&!e.deleted&&j&&!j.deleted&&!['cancelled','rejected'].includes(j.status)&&p&&!p.deleted&&p.email&&e.contractorIds.includes(p.id));}
+export const signature=(event,person)=>JSON.stringify([event.start,event.end,event.type,event.jobId,person.email.toLowerCase()]);
+function hasSameSchedule(invitation,current){
+ if(!invitation||invitation.status==='cancelled')return false;
+ // Existing signatures also saved the job title and address. Those edits do not require a new RSVP.
+ try{return JSON.stringify(JSON.parse(invitation.signature).slice(0,5))===current;}
+ catch{return false;}
+}
+export function active(doc,e,p){const j=doc.jobs[e?.jobId];return !!(e&&!e.deleted&&j&&!j.deleted&&jobStatus(j.status)!=='cancelled'&&p&&!p.deleted&&p.email&&e.contractorIds.includes(p.id));}
 export function enqueue(doc,inv,kind,now){
  const id=inv.id+':'+inv.sequence+':'+kind;if(doc.mail[id])return;
  doc.mail[id]={id,invitationId:inv.id,sequence:inv.sequence,kind,createdAt:now,attempts:0,state:'pending'};
@@ -38,11 +44,12 @@ export async function applyProjection(doc,input,ownerEmail,now=new Date().toISOS
  }
  for(const e of Object.values(doc.events))for(const id of new Set(e.contractorIds||[])){
   const p=doc.people[id];if(!active(doc,e,p))continue;
-  const key=await hash(e.id+':'+p.id+':'+p.email.toLowerCase()),old=doc.invitations[key],sig=signature(e,p,doc.jobs[e.jobId]);
-  if(old?.signature===sig&&old.status!=='cancelled')continue;
+  const key=await hash(e.id+':'+p.id+':'+p.email.toLowerCase()),old=doc.invitations[key],sig=signature(e,p);
+  const autoConfirmed=p.email.toLowerCase()===ownerEmail.trim().toLowerCase();
+  if(hasSameSchedule(old,sig)&&old.autoConfirmed===autoConfirmed){old.signature=sig;continue;}
   if(localUTC(e.end)<now)continue;
   if(old)for(const m of Object.values(doc.mail))if(m.invitationId===key&&['pending','failed'].includes(m.state))m.state='superseded';
-  const inv={id:key,eventId:e.id,contractorId:p.id,jobId:e.jobId,start:e.start,end:e.end,type:e.type,email:p.email,signature:sig,token:token(),sequence:(old?.sequence||0)+1,status:p.email.toLowerCase()===ownerEmail.trim().toLowerCase()?'confirmed':'pending',autoConfirmed:p.email.toLowerCase()===ownerEmail.trim().toLowerCase(),updatedAt:now,sentAt:old?.sentAt||null};
+  const inv={id:key,eventId:e.id,contractorId:p.id,jobId:e.jobId,start:e.start,end:e.end,type:e.type,email:p.email,signature:sig,token:token(),sequence:(old?.sequence||0)+1,status:autoConfirmed?'confirmed':'pending',autoConfirmed,updatedAt:now,sentAt:old?.sentAt||null};
   doc.invitations[key]=inv;if(!inv.autoConfirmed)enqueue(doc,inv,old?.sentAt?'update':'invite',now);
  }
  return doc;

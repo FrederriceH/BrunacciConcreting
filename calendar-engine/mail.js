@@ -8,7 +8,7 @@ const timeLabel=value=>{const [h,m]=value.slice(11,16).split(':').map(Number);re
 const workLabel=type=>({excavate:'Excavation',prep:'Prep',pour:'Pour',other:'Work'}[type]||'Work');
 export function invitationICS(doc,inv,owner){
  const event=doc.events[inv.eventId],job=doc.jobs[inv.jobId],cancelled=inv.status==='cancelled';
- let ics=calendarICS({events:{[event.id]:{...event,deleted:cancelled,version:inv.sequence}},jobs:{[job.id]:job}}, {titleTemplate:'{job} · {type}',shareLocation:true},event.id,cancelled?'CANCEL':'REQUEST');
+ let ics=calendarICS({events:{[event.id]:{...event,start:inv.start,end:inv.end,type:inv.type,deleted:cancelled,version:inv.sequence}},jobs:{[job.id]:job}}, {titleTemplate:'{job} · {type}',shareLocation:true},event.id,cancelled?'CANCEL':'REQUEST');
  ics=ics.replace(/UID:[^\r\n]+/,'UID:'+inv.id+'@brunacci.app').replace(/SEQUENCE:\d+/,'SEQUENCE:'+inv.sequence);
  const result=ics.replace('END:VEVENT',[
   'ORGANIZER;CN=Sam:mailto:'+clean(owner),
@@ -26,7 +26,7 @@ export function outgoing(doc,operation,owner){
  const hours=day+' · '+timeLabel(inv.start)+' – '+(inv.end.slice(0,10)!==inv.start.slice(0,10)?dayLabel(inv.end)+' ':'')+timeLabel(inv.end);
  const details=[job.title,workLabel(inv.type)+' · '+hours,job.address].filter(Boolean);
  const instructions='Hit Yes, Maybe, or No below and then press Send. Or just reply with yes, no, or maybe.';
- const note='Use my buttons rather than Gmail’s calendar buttons so I actually get your reply.';
+ const note='Gmail’s calendar buttons may only update your calendar. Use the buttons in this email to send me your reply.';
  const links=['Yes','Maybe','No'].map(answer=>'<a href="'+escape('mailto:'+owner+'?subject='+encodeURIComponent('Re: '+subject)+'&body='+encodeURIComponent(answer))+'" style="display:inline-block;padding:10px 19px;margin:4px;border:1px solid #a8b7a9;border-radius:6px;background:#f1f5ef;color:#213b30;text-decoration:none;font-weight:600">'+answer+'</a>').join(' ');
  return {from:{name:'Sam',address:owner},to:inv.email,replyTo:owner,subject,messageId:'<'+inv.token+'.'+operation.kind+'@brunacci.app>',
   text:[greeting,intro,details.join('\n'),...(cancelled?[]:[instructions,note]),'Cheers,\nSam'].join('\n\n'),
@@ -57,8 +57,13 @@ export function applyReply(doc,mail,now=new Date().toISOString()){
   const inv=Object.values(doc.invitations).find(i=>i.email.toLowerCase()===sender&&refs.includes(i.token));
   // Never match words inside the quoted request or forwarded email.
   const line=(mail.text||'').trim().split(/\r?\n/)[0].trim();
-  if(inv&&/^(accept(?:ed)?|yes|confirm(?:ed)?|maybe|tentative|decline[ds]?|no|unavailable)[.!\s]*$/i.test(line)){
-   candidate=inv;status=/^(accept|yes|confirm)/i.test(line)?'confirmed':/^(maybe|tentative)/i.test(line)?'tentative':'declined';
+  const vote=line.toLowerCase().replace(/[.!\s]+$/g,'');
+  if(inv&&/^(yes(?:[, ]+i can(?: make it)?)?|accept(?:ed)?|confirm(?:ed)?|i can make it)$/.test(vote)){
+   candidate=inv;status='confirmed';
+  }else if(inv&&/^(maybe|tentative)$/.test(vote)){
+   candidate=inv;status='tentative';
+  }else if(inv&&/^(no(?:[, ]+(?:sorry|i can['’]t(?: make it)?))?|decline[ds]?|unavailable|i can['’]t make it)$/.test(vote)){
+   candidate=inv;status='declined';
   }
  }
  if(!candidate||candidate.status==='cancelled'||candidate.autoConfirmed||!candidate.sentAt)return false;
