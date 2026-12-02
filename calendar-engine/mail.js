@@ -26,7 +26,7 @@ export function outgoing(doc,operation,owner){
  const hours=day+' · '+timeLabel(inv.start)+' – '+(inv.end.slice(0,10)!==inv.start.slice(0,10)?dayLabel(inv.end)+' ':'')+timeLabel(inv.end);
  const details=[job.title,workLabel(inv.type)+' · '+hours,job.address].filter(Boolean);
  const instructions='Hit Yes, Maybe, or No below and then press Send. Or just reply with yes, no, or maybe.';
- const note='To get your reply back to me, use the buttons in this email.';
+ const note='Gmail’s calendar buttons may only update your calendar. Use the buttons in this email to send me your reply.';
  const links=['Yes','Maybe','No'].map(answer=>'<a href="'+escape('mailto:'+owner+'?subject='+encodeURIComponent('Re: '+subject)+'&body='+encodeURIComponent(answer))+'" style="display:inline-block;padding:10px 19px;margin:4px;border:1px solid #a8b7a9;border-radius:6px;background:#f1f5ef;color:#213b30;text-decoration:none;font-weight:600">'+answer+'</a>').join(' ');
  return {from:{name:'Sam',address:owner},to:inv.email,replyTo:owner,subject,messageId:'<'+inv.token+'.'+operation.kind+'@brunacci.app>',
   text:[greeting,intro,details.join('\n'),...(cancelled?[]:[instructions,note]),'Cheers,\nSam'].join('\n\n'),
