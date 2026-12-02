@@ -1,4 +1,4 @@
-export const APP_VERSION='2026.11.29.32';
+export const APP_VERSION='2026.12.02.33';
 export async function manageUpdates({busy,onWaiting=()=>{}}){
  if(!('serviceWorker' in navigator))return;
  const hadController=!!navigator.serviceWorker.controller;

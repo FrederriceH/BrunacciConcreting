@@ -69,6 +69,9 @@ try{
   await page.locator('[name="type-1"]').selectOption('pour');
   await page.locator('[name="contractorIds"]').check();
   await page.getByRole('button',{name:'Save days',exact:true}).click();await page.locator('#modal').waitFor({state:'hidden'});
+  // The phone chrome stays mounted while changing months and switching tabs.
+  await page.evaluate(()=>window.__diaryNav=document.querySelector('.nav'));
+  const sameNav=()=>page.evaluate(()=>window.__diaryNav===document.querySelector('.nav'));
   // Swiping changes month without selecting a day.
   const beforeMonth=await page.locator('.toolbar h2').innerText();
   await page.locator('.calendar').dispatchEvent('touchstart',{touches:[{identifier:0,clientX:300,clientY:250}]});
@@ -76,6 +79,12 @@ try{
   assert.notEqual(await page.locator('.calendar .days').evaluate(el=>getComputedStyle(el).transform),'none','Calendar follows the finger during the swipe');
   await page.locator('.calendar').dispatchEvent('touchend',{changedTouches:[{identifier:0,clientX:100,clientY:260}]});
   assert.notEqual(await page.locator('.toolbar h2').innerText(),beforeMonth);assert.ok(await page.locator('.calendar').evaluate(el=>el.getAnimations({subtree:true}).some(a=>a.playState==='running')),'Swipe visibly animates both month grids');await page.locator('.month-outgoing').waitFor({state:'hidden'});
+  assert.equal(await sameNav(),true,'Swiping keeps the bottom navigation mounted');
+  const monthAfterSwipe=await page.locator('.calendar-toolbar h2').innerText();
+  await page.locator('.calendar').dispatchEvent('touchstart',{touches:[{identifier:0,clientX:250,clientY:250}]});
+  await page.locator('.calendar').dispatchEvent('touchmove',{touches:[{identifier:0,clientX:244,clientY:175}],cancelable:true});
+  await page.locator('.calendar').dispatchEvent('touchend',{changedTouches:[{identifier:0,clientX:235,clientY:115}]});
+  assert.equal(await page.locator('.calendar-toolbar h2').innerText(),monthAfterSwipe,'Vertical scrolling does not change months');
   await page.emulateMedia({reducedMotion:'reduce'});await page.locator('[data-action="next-month"]').click();assert.ok(await page.locator('.calendar').evaluate(el=>el.getAnimations({subtree:true}).some(a=>a.effect.getKeyframes().some(k=>'opacity' in k))),'Reduce Motion still gets a fade transition');await page.locator('.month-outgoing').waitFor({state:'hidden'});await page.emulateMedia({reducedMotion:'no-preference'});
   await page.locator('[data-view="jobs"]').click();await page.locator('[data-action="open-job"]').click();
   await page.locator('.job-quick-actions [data-action="new-expense"]').click();
@@ -179,6 +188,7 @@ try{
   await page.setViewportSize({width:390,height:844});await page.locator('[data-view="more"]').click();
   // Sharing uses a subscription file; no Google client ID or token form.
   await page.locator('[data-action="feeds"]').click();await page.locator('[data-action="create-feed"]').click();
+  for(const setting of ['shareLocation','shareCrew','shareNotes'])assert.equal(await page.locator('[name="'+setting+'"]').isChecked(),false);
   await page.getByRole('button',{name:'Create link',exact:true}).click();
   await page.waitForFunction(()=>document.querySelector('.link-box')?.textContent.includes('.ics'));
   await page.waitForTimeout(600);

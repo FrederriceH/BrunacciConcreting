@@ -2,6 +2,49 @@ export const KINDS = ['jobs','contractors','events','expenses','files','settings
 export const DEFAULT_SETTINGS = {id:'main',displayName:'Sam',timezone:'Australia/Sydney',titleTemplate:'{person} - Work',shareLocation:true,shareCrew:false,shareNotes:false,eventTypes:['excavate','prep','pour'],jobIds:[]};
 export function emptyState(){return Object.fromEntries(KINDS.map(k=>[k,{}]));}
 export function live(state,kind){return Object.values(state[kind]||{}).filter(r=>!r.deleted);}
+const longDate = new Intl.DateTimeFormat('en-AU', {weekday:'long', day:'numeric', month:'long', year:'numeric'});
+const localTimeFormatters = new Map();
+const jobStatuses = {planned:'planned', quotes:'planned', preparing:'preparing', booked:'preparing', accepted:'preparing', complete:'complete', completed:'complete', rejected:'cancelled', cancelled:'cancelled'};
+
+export function jobStatus(status){
+  return Object.hasOwn(jobStatuses,status) ? jobStatuses[status] : 'planned';
+}
+
+export function scheduleDayKey(date){
+  return [date.getFullYear(),String(date.getMonth()+1).padStart(2,'0'),String(date.getDate()).padStart(2,'0')].join('-');
+}
+
+export function calendarMonth(month,offset=0){
+  const [year,number]=month.split('-').map(Number);
+  const first=new Date(year,number-1+offset,1,12);
+  const current=scheduleDayKey(first).slice(0,7);
+  const leadingDays=(first.getDay()+6)%7;
+  const days=Array.from({length:42},(_,index)=>{
+    const date=new Date(first.getFullYear(),first.getMonth(),index-leadingDays+1,12);
+    return {key:scheduleDayKey(date),number:date.getDate(),label:longDate.format(date)};
+  });
+  return {month:current,first,days};
+}
+
+export function scheduleIndex(state,dates){
+  const index=new Map([...new Set(dates)].sort().map(date=>[date,[]]));
+  const events=live(state,'events').filter(event=>{
+    const job=state.jobs[event.jobId];
+    return job&&!job.deleted&&jobStatus(job.status)!=='cancelled';
+  }).sort((a,b)=>a.start.localeCompare(b.start));
+  for(const event of events){
+    const start=event.start.slice(0,10);
+    const end=event.end.slice(0,10);
+    const endsAtMidnight=event.end.endsWith('T00:00');
+    for(const [date,entries] of index){
+      if(date<start)continue;
+      if(date>end||date===end&&endsAtMidnight)break;
+      entries.push(event);
+    }
+  }
+  return index;
+}
+
 export function estimateVolume(area,depth,waste=10){
   const a=Number(area),d=Number(depth),w=Number(waste);
   if(!Number.isFinite(a+d+w)||a<0||d<0||w<0)throw Error('Use positive dimensions.');
@@ -11,7 +54,8 @@ export function localUTC(value,zone='Australia/Sydney'){
   if(!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(value||''))throw Error('Choose a valid date and time.');
   const [y,m,d,h,mi]=value.match(/\d+/g).map(Number), target=Date.UTC(y,m-1,d,h,mi);
   const check=new Date(target);if(check.getUTCFullYear()!==y||check.getUTCMonth()!==m-1||check.getUTCDate()!==d||h>23||mi>59)throw Error('Choose a valid date and time.');
-  const fmt=new Intl.DateTimeFormat('en-GB',{timeZone:zone,year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hourCycle:'h23'});
+  if(!localTimeFormatters.has(zone))localTimeFormatters.set(zone,new Intl.DateTimeFormat('en-GB',{timeZone:zone,year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hourCycle:'h23'}));
+  const fmt=localTimeFormatters.get(zone);
   let guess=target;
   for(let i=0;i<4;i++){
     const p=Object.fromEntries(fmt.formatToParts(new Date(guess)).filter(x=>x.type!=='literal').map(x=>[x.type,Number(x.value)]));
@@ -44,7 +88,7 @@ export function validate(kind,record){
 }
 export function changedSchedule(a,b){return !a||!b||a.start!==b.start||a.end!==b.end||a.jobId!==b.jobId||a.deleted!==b.deleted||a.type!==b.type;}
 export function invitationStatus(invite,event,job){
-  if(!event||event.deleted||!job||job.deleted||job.status==='cancelled')return 'cancelled';
+  if(!event||event.deleted||!job||job.deleted||jobStatus(job.status)==='cancelled')return 'cancelled';
   if(!(event.contractorIds||[]).includes(invite.contractorId))return 'cancelled';
   if((invite.type&&invite.type!==event.type)||invite.start!==event.start||invite.end!==event.end||invite.jobId!==event.jobId)return 'needs-reconfirmation';
   return invite.status;
@@ -58,13 +102,13 @@ export function foldLine(value){
 const stamp=value=>value.replace(/[-:]/g,'').replace(/\.\d{3}Z$/,'Z');
 export function calendarICS(state,options={},onlyEvent=null,method='PUBLISH'){
   const cfg={...DEFAULT_SETTINGS,...options},jobs=state.jobs||{},people=state.contractors||{};
-  const lines=['BEGIN:VCALENDAR','VERSION:2.0','PRODID:-//Brunacci Concreting//Work Calendar//EN','CALSCALE:GREGORIAN','METHOD:'+method,'X-WR-CALNAME:Brunacci Work','REFRESH-INTERVAL;VALUE=DURATION:PT1H','X-PUBLISHED-TTL:PT1H'];
+  const lines=['BEGIN:VCALENDAR','VERSION:2.0','PRODID:-//Brunacci Concreting//Work Calendar//EN','CALSCALE:GREGORIAN','METHOD:'+method,'X-WR-CALNAME:'+icsEscape(cfg.name||'Brunacci Work'),'REFRESH-INTERVAL;VALUE=DURATION:PT1H','X-PUBLISHED-TTL:PT1H'];
   for(const event of Object.values(state.events||{})){
     if(onlyEvent&&event.id!==onlyEvent)continue;
     if(!onlyEvent&&!(cfg.eventTypes||[]).includes(event.type))continue;
     if((cfg.jobIds||[]).length&&!cfg.jobIds.includes(event.jobId))continue;
     const job=jobs[event.jobId];if(!job)continue;
-    const cancelled=event.deleted||job.deleted||job.status==='cancelled';
+    const cancelled=event.deleted||job.deleted||jobStatus(job.status)==='cancelled';
     const crew=(event.contractorIds||[]).map(id=>people[id]?.name).filter(Boolean).join(', ');
     const title=String(cfg.titleTemplate||'{person} - Work').replace(/\{(person|job|type)\}/g,(_,k)=>({person:cfg.displayName,job:job.title,type:event.type==='excavate'?'Excavate':event.type==='prep'?'Prep':event.type==='pour'?'Pour':'Work'}[k]));
     lines.push('BEGIN:VEVENT','UID:'+event.id+'@brunacci.app','DTSTAMP:'+stamp([event.updatedAt,job.updatedAt].filter(Boolean).sort().pop()||'2026-01-01T00:00:00.000Z'),'SEQUENCE:'+((event.version||0)+(job.version||0)),'DTSTART:'+stamp(localUTC(event.start)),'DTEND:'+stamp(localUTC(event.end)),'SUMMARY:'+icsEscape(title),'STATUS:'+(cancelled?'CANCELLED':'CONFIRMED'));
